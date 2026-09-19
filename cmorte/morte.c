@@ -34,54 +34,93 @@
 #define ANIMATION_FRAME_COUNT_GULL 19
 #define ANIMATION_LENGTH_MILLIS_GULL 1000
 
-/* Declare a generic array type struct.
+/* Declare a generic struct for continuous collection of items.
  *
  * Struct members:
- * - { size_t length } Amount of items in the array.
- * - { size_t size} Amount of space in the array (always greater or equal to
- * length).
- * - {YourItemTypeHere *data} Pointer to the contained data.
+ * - { size_t length } Amount of items in the collection.
+ * - { size_t size} Total amount of slots available for items in the collection
+ * (always greater or equal to length).
+ * - {ItemType *data} Pointer to the contained data.
+ *
+ * Some requirements for the operations performed using this struct
+ * (invariants):
+ * - The items are arranged in continuous sequence i.e., all items in the index
+ * range [0, length) are well initialized instances of ItemType.
+ * - length is always less than or equal to size.
+ * - data should not be indexed past the index length - 1.
  */
-#define DECLARE_T_ARRAY(array_type, item_type)                                 \
+#define DECLARE_T_ARRAY(list_type, item_type)                                  \
   typedef struct {                                                             \
     size_t length;                                                             \
     size_t size;                                                               \
     item_type *data;                                                           \
-  } array_type;
+  } list_type;
 
-#define NEW_T_ARRAY(array_type, item_type)                                     \
+/* Create an instance of a continuous collection.
+ */
+#define NEW_T_ARRAY(array_type, item_type, init_size)                          \
   (array_type) {                                                               \
-    .length = 0, .size = 256, .data = malloc(256 * sizeof(item_type))          \
+    .length = 0, .size = init_size,                                            \
+    .data = malloc(init_size * sizeof(item_type))                              \
   }
 
-#define WITH_SIZE_T_ARRAY(array_type, item_type, size_)                        \
-  (array_type) {                                                               \
-    .length = 0, .size = size_, .data = malloc(size_ * sizeof(item_type))      \
-  }
-
-#define APPEND_T_ARRAY(array, type, item)                                      \
-  {                                                                            \
-    if (array.size <= (array.length + 1)) {                                    \
-      array.data = realloc(array.data, (array.size * 2) * sizeof(type));       \
-    }                                                                          \
-    array.data[array.length] = item;                                           \
-    array.length += 1;                                                         \
-  }
-
+/* Get reference to the last item of a continuous collection.
+ */
 #define LAST_T_ARRAY(array) &array.data[array.length - 1]
 
-#define RESIZE_T_ARRAY(array, new_size, item_type)                             \
+/* Remove access to data of an item at the given index.
+ */
+#define REMOVE_AT_T_ARRAY(array, index)                                        \
   {                                                                            \
-    array.data = realloc(array.data, new_size * sizeof(item_type));            \
-    array.size = new_size;                                                     \
+    if (index != array.length - 1) {                                           \
+      array.data[index] = array.data[array.length - 1];                        \
+    }                                                                          \
+    if (array.length > 0) {                                                    \
+      array.length -= 1;                                                       \
+    }                                                                          \
   }
+
+/* Add an element to the end of a static sized block.
+ */
+#define APPEND_T_BLOCK(list, item)                                             \
+  {                                                                            \
+    list.data[list.length] = item;                                             \
+    list.length += 1;                                                          \
+  }
+
+/* Add an element to the end of a dynamically growing list.
+ */
+#define APPEND_T_LIST(list, type, item)                                        \
+  {                                                                            \
+    if (list.size <= (list.length + 1)) {                                      \
+      list.data = realloc(list.data, (list.size * 2) * sizeof(type));          \
+      list.size *= 2;                                                          \
+    }                                                                          \
+    list.data[list.length] = item;                                             \
+    list.length += 1;                                                          \
+  }
+
+typedef struct {
+  const char *data;
+  size_t length;
+} StrSlice;
+
+StrSlice StrSlice__new(const char *data, size_t length) {
+  return (StrSlice){.data = data, .length = length};
+}
+
+StrSlice StrSlice__from(const char *s) {
+  return (StrSlice){.data = s, .length = strlen(s)};
+}
 
 // DEBUG
 // -----------------------------------------------------------------------------
 enum DEBUG_visual_type {
   DOT,
   RECTANGLE,
+  LINE,
   ARROW,
+  TEXT,
 };
 
 typedef struct {
@@ -90,24 +129,28 @@ typedef struct {
   Vector2 position;
   Vector2 size;
   Vector2 end_position;
+  int value;
+  size_t ui_column;
+  StrSlice label;
 } DEBUG_visual;
 
-typedef struct {
-  // Amount of items in the array.
-  size_t length;
-  // Amount of space in the array (always greater or equal to length).
-  size_t size;
-  // Pointer to the contained data.
-  DEBUG_visual *data;
-} DEBUG_visualArray;
+DECLARE_T_ARRAY(DEBUG_visualArray, DEBUG_visual);
 
 typedef struct {
   DEBUG_visualArray draw_queue;
   bool pause_game_after_this_frame;
+  size_t ui_column_rows[4];
 } DEBUG;
 
 void DEBUG__enqueue(DEBUG *self, DEBUG_visual object) {
-  APPEND_T_ARRAY(self->draw_queue, DEBUG_visual, object);
+  APPEND_T_LIST(self->draw_queue, DEBUG_visual, object);
+}
+
+void DEBUG__reset(DEBUG *self) {
+  self->draw_queue.length = 0;
+  for (size_t i = 0; i < 4; i++) {
+    self->ui_column_rows[i] = 0;
+  }
 }
 
 void DEBUG__draw_point_(DEBUG *self, Vector2 pos, Color color) {
@@ -133,6 +176,14 @@ void DEBUG__draw_direction(DEBUG *self, float start_x, float start_y,
                                       .end_position = end_position});
 }
 
+void DEBUG__draw_line(DEBUG *self, float start_x, float start_y, float end_x,
+                      float end_y, Color color) {
+  DEBUG__enqueue(self, (DEBUG_visual){.type = LINE,
+                                      .color = color,
+                                      .position = {start_x, start_y},
+                                      .end_position = {end_x, end_y}});
+}
+
 void DEBUG__draw_arrow(DEBUG *self, float start_x, float start_y, float end_x,
                        float end_y, Color color) {
   DEBUG__enqueue(self, (DEBUG_visual){.type = ARROW,
@@ -150,7 +201,35 @@ void DEBUG__draw_rectangle(DEBUG *self, Rectangle rec, Color color) {
                        });
 }
 
-void DEBUG__draw(DEBUG *self) {
+void DEBUG__draw_colliding(DEBUG *self, Rectangle from, Rectangle to) {
+  DEBUG__enqueue(self, (DEBUG_visual){
+                           .type = RECTANGLE,
+                           .color = YELLOW,
+                           .position = {from.x, from.y},
+                           .size = {from.width, from.height},
+                       });
+  DEBUG__enqueue(self, (DEBUG_visual){
+                           .type = RECTANGLE,
+                           .color = YELLOW,
+                           .position = {to.x, to.y},
+                           .size = {to.width, to.height},
+                       });
+  DEBUG__draw_line(self, from.x + from.width / 2, from.y + from.height / 2,
+                   to.x + to.width / 2, to.y + to.height / 2, BLUE);
+}
+
+void DEBUG__draw_labelled_int(DEBUG *self, size_t ui_column, StrSlice label,
+                              int value) {
+  DEBUG__enqueue(self, (DEBUG_visual){
+                           .type = TEXT,
+                           .label = label,
+                           .value = value,
+                           .color = RED,
+                           .ui_column = ui_column,
+                       });
+}
+
+void DEBUG__draw_in_world(DEBUG *self) {
   for (size_t i = 0; i < self->draw_queue.length; i++) {
     DEBUG_visual object = self->draw_queue.data[i];
 
@@ -168,6 +247,9 @@ void DEBUG__draw(DEBUG *self) {
       rec.width += 5.0f;
       rec.height += 5.0f;
       DrawRectangleLinesEx(rec, 2, object.color);
+      break;
+    case LINE:
+      DrawLineEx(object.position, object.end_position, 4.0f, object.color);
       break;
     case ARROW:
       float size = 2.0f;
@@ -203,7 +285,40 @@ void DEBUG__draw(DEBUG *self) {
   }
 }
 
+void DEBUG__draw_in_camera(DEBUG *self) {
+  for (size_t i = 0; i < self->draw_queue.length; i++) {
+    DEBUG_visual object = self->draw_queue.data[i];
+
+    switch (object.type) {
+    case TEXT:
+      int font_size = 35;
+      char text[64] = {0};
+      char label[32] = {0};
+      strncpy(label, object.label.data, object.label.length);
+      sprintf(text, "%s %d", label, object.value);
+      int text_width = MeasureText(text, font_size);
+      float x_offset = text_width + 15.0f;
+
+      float row = self->ui_column_rows[object.ui_column];
+      self->ui_column_rows[object.ui_column]++;
+
+      // FIXME: Why does the text "fall" down out of frame on gameover?
+      Vector2 margin = {35.0f, 35.0f};
+      Vector2 padding = {25.0f, 0.0f};
+      Vector2 position = {
+          .x = (float)WINDOW_WIDTH - margin.x -
+               (WINDOW_WIDTH / 4 * (3 - object.ui_column)) - padding.x,
+          .y = margin.y + row * font_size + padding.y,
+      };
+
+      DrawText(text, position.x - x_offset, position.y, font_size, GREEN);
+      break;
+    }
+  }
+}
+
 void DEBUG__free(DEBUG *self) { free(self->draw_queue.data); }
+
 // -----------------------------------------------------------------------------
 
 float frand() { return (float)rand() / (float)RAND_MAX; }
@@ -395,9 +510,9 @@ void Frames__free(Frames self) {
  * EntityTypes (poor man's polymorphism).
  */
 enum EntityCategory {
-  PROP = 0x0000ff,
-  UGGY = 0x00ff00,
-  LOOT = 0xff0000,
+  PROP = 0,
+  UGGY,
+  LOOT,
 };
 
 // TODO: Set up these int-values so that they could actually be used as
@@ -405,15 +520,15 @@ enum EntityCategory {
 // LOOTS and UGGIES except other GULLS => gull.collision_mask = PROP | (LOOT &
 // ~(MUSHROOM | WINE)) | (UGGY & ~GULL);
 enum EntityType {
-  WALL = PROP,
+  WALL = 0,
 
-  WACKO = UGGY,
+  WACKO,
   HAND,
   SNAKE,
   GULL,
   PRIEST,
 
-  GRENADE = LOOT,
+  GRENADE,
   HAT,
   CANNABIS,
   SAW,
@@ -421,7 +536,7 @@ enum EntityType {
   WINE,
 };
 
-char *const EntityType__to_string(enum EntityType self) {
+const char *const EntityType__to_string(enum EntityType self) {
   switch (self) {
   case WALL:
     return "Wall";
@@ -447,14 +562,30 @@ char *const EntityType__to_string(enum EntityType self) {
     return "Mushroom";
   case WINE:
     return "Wine";
+  default:
+    return "Undefined EntityType";
   }
 };
 
 enum EntityState {
   NONE = 0,
+  ACTIVE,
   DRAGGING,
   DRAGGED,
 };
+
+const char *const EntityState__to_string(enum EntityState self) {
+  switch (self) {
+  case ACTIVE:
+    return "None";
+  case DRAGGING:
+    return "Dragging";
+  case DRAGGED:
+    return "Dragged";
+  default:
+    return "UNDEFINED";
+  }
+}
 
 /* Represents objects/characters in the game world.
  */
@@ -470,8 +601,8 @@ typedef struct Entity {
   double hurt_time;
   // For PRIEST type.
   Texture2D eye_texture;
-  // For GULL type.
-  struct Entity *drag_target;
+  // For GULL type. Zero is none.
+  size_t drag_target_handle;
   // For GRENADE type.
   float rotation;
 } Entity;
@@ -479,8 +610,8 @@ typedef struct Entity {
 Entity Entity__new(enum EntityType type, PhysicsBody body,
                    Animation animation) {
   Entity self;
-  if (type < (int)LOOT) {
-    if (type < (int)UGGY) {
+  if (type < (int)GRENADE) {
+    if (type < (int)WACKO) {
       self.category = PROP;
     } else {
       self.category = UGGY;
@@ -489,12 +620,12 @@ Entity Entity__new(enum EntityType type, PhysicsBody body,
     self.category = LOOT;
   }
   self.type = type;
-  self.state = NONE;
+  self.state = ACTIVE;
   self.body = body;
   self.animation = animation;
   self.health = 0;
   self.hurt_time = 0.0;
-  self.drag_target = NULL;
+  self.drag_target_handle = 0;
   self.rotation = 0.0f;
   return self;
 }
@@ -530,7 +661,7 @@ enum CollisionEventType {
   COLLISION_EXIT,
 };
 
-char *const CollisionEventType__to_string(enum CollisionEventType self) {
+const char *const CollisionEventType__to_string(enum CollisionEventType self) {
   switch (self) {
   case NOT_COLLIDING:
     return "Not Colliding";
@@ -553,8 +684,6 @@ typedef struct {
   Collision collision;
   size_t actor_handle;
   size_t target_handle;
-  Entity *actor;
-  Entity *target;
 } CollisionEvent;
 
 typedef struct {
@@ -575,6 +704,7 @@ const MorteGameConstants DEFAULT_MORTE_GAME_CONSTANTS = {
 };
 
 typedef struct {
+  Frames stubb_frames;
   Frames cursor_frames;
   Frames gull_frames;
   Frames priest_frames;
@@ -585,6 +715,7 @@ typedef struct {
 // TODO: Simplify this into an enum that indexes to a continuous array of
 // frames' starting points for straightforward cleanup?
 void MorteGameAssets__free(MorteGameAssets self) {
+  Frames__free(self.stubb_frames);
   Frames__free(self.cursor_frames);
   Frames__free(self.gull_frames);
   Frames__free(self.priest_frames);
@@ -608,7 +739,7 @@ typedef struct {
   // Convenience handle to the player Entity.
   Entity *player;
   EntityArray entities;
-  CollisionEventArray collision_history;
+  CollisionEventArray collisions;
 
   // TODO: Just forget this and put it in animations -collection.
   Background backgrounds[3];
@@ -631,68 +762,43 @@ void MorteGame__free(MorteGame *self) {
 
   UnloadTexture(self->ui.border);
 
-  free(self->collision_history.data);
+  free(self->collisions.data);
 }
 
 Entity *MorteGame__add_entity(MorteGame *self, Entity entity) {
-  APPEND_T_ARRAY(self->entities, Entity, entity);
-  if (self->entities.size * self->entities.size >
-      self->collision_history.size) {
-    size_t old_size = self->collision_history.size;
-    // The history must be made to fit all possible entity pairings.
-    RESIZE_T_ARRAY(self->collision_history,
-                   self->entities.size * self->entities.size, CollisionEvent);
-    printf("Resized collision history %ld -> %ld\n", old_size,
-           self->collision_history.size);
-  }
+  APPEND_T_BLOCK(self->entities, entity);
 
   Entity *ptr = LAST_T_ARRAY(self->entities);
-  printf("Added Entity %p\n", ptr);
+  printf("Added Entity %s (%p)\n", EntityType__to_string(entity.type), ptr);
   return ptr;
 }
 
 void MorteGame__remove_entity(MorteGame *self, size_t entity_idx) {
-  // Write over the entity data in collections effectively removing it from sim.
-  if (self->entities.length > 1) {
-    self->entities.data[entity_idx] = *LAST_T_ARRAY(self->entities);
+  Entity *entity = &self->entities.data[entity_idx];
+  printf("Removing Entity %s [%ld] (%p)\n", EntityType__to_string(entity->type),
+         entity_idx, entity);
+
+  // Switch the collisions of removed to those of the replacing entity and
+  // update any references to the replacing entity and its new entity_idx.
+  CollisionEvent noop = {.type = NOT_COLLIDING};
+  size_t last = (self->entities.length - 1);
+  for (size_t i = 0; i < self->entities.length; i++) {
+    size_t row_i = last * self->entities.length + i;
+    size_t column_i = i * self->entities.length + last;
+    CollisionEvent row_item = self->collisions.data[row_i];
+    CollisionEvent col_item = self->collisions.data[column_i];
+    self->collisions.data[row_i] = noop;
+    self->collisions.data[column_i] = noop;
+
+    // Update references to the replacing identity.
+    row_item.actor_handle = entity_idx;
+    col_item.target_handle = entity_idx;
+
+    self->collisions.data[entity_idx * self->entities.length + i] = row_item;
+    self->collisions.data[i * self->entities.length + entity_idx] = col_item;
   }
 
-  // Erase from collision history the events that _removed entity_ was part of
-  // and update the events that _replacing entity_ is part of.
-
-  CollisionEventArray replacing_events =
-      NEW_T_ARRAY(CollisionEventArray, CollisionEvent);
-  // Events from column.
-  size_t i, k;
-  for (i = 1, k = self->entities.length - 1; i < self->entities.length;
-       i += k, k--) {
-    APPEND_T_ARRAY(replacing_events, CollisionEvent,
-                   self->collision_history.data[i]);
-  }
-
-  // Events from row.
-  for (size_t j = i + k; j < self->entities.length; j++) {
-    APPEND_T_ARRAY(replacing_events, CollisionEvent,
-                   self->collision_history.data[j]);
-  }
-
-  // Events into column.
-  size_t l = 0;
-  for (i = 1, k = self->entities.length - 1; i < entity_idx; i += k, k--) {
-    self->collision_history.data[i] = replacing_events.data[l++];
-  }
-
-  // Events into row.
-  for (size_t j = i + k; j < self->entities.length; j++) {
-    self->collision_history.data[j] = replacing_events.data[l++];
-  }
-
-  // Finalize swapping the one item from tail.
-  self->entities.length -= 1;
-
-  Entity *removed = &self->entities.data[entity_idx];
-  printf("Removed Entity %s (%p)\n", EntityType__to_string(removed->type),
-         removed);
+  REMOVE_AT_T_ARRAY(self->entities, entity_idx);
 }
 
 void MorteGame__update_user_input(MorteGame *self) {
@@ -708,27 +814,36 @@ void MorteGame__update_user_input(MorteGame *self) {
 /* Check for and report collisions between physics bodies preventing.
  */
 void MorteGame__collisions(MorteGame *self, Time time) {
-  // Start collecting the collisions for this update.
-  self->collision_history.length = 0;
+  // "Reset" the collision buffer to append new ones in the loop (the data
+  // stays in place allowing for checking of previous collision event while
+  // processing).
+  self->collisions.length = 0;
 
   for (size_t i = 0; i < self->entities.length; i++) {
     Entity *a = &self->entities.data[i];
 
-    for (size_t j = i + 1; j < self->entities.length; j++) {
+    for (size_t j = 0; j < self->entities.length; j++) {
       Entity *b = &self->entities.data[j];
+
+      if (i == j || a->state == NONE || b->state == NONE) {
+        CollisionEvent noop = {.type = NOT_COLLIDING};
+        APPEND_T_BLOCK(self->collisions, noop);
+        continue;
+      }
+
+      size_t k = i * self->entities.length + j;
 
       Collision collision = PhysicsBody__colliding(a->body, b->body);
 
       // NOTE: Not initializing .type field here...
       CollisionEvent event = (CollisionEvent){.actor_handle = i,
                                               .target_handle = j,
-                                              .actor = a,
-                                              .target = b,
                                               .collision = collision,
                                               .time_stamp = time.elapsed};
 
       enum CollisionEventType previous_event_type =
-          self->collision_history.data[i + j].type;
+          self->collisions.data[k].type;
+
       // ...but here.
       if (collision.happened) {
         if (previous_event_type == COLLIDING ||
@@ -746,22 +861,11 @@ void MorteGame__collisions(MorteGame *self, Time time) {
         event.type = NOT_COLLIDING;
       }
 
-      // Append the new event to the list (a diagonal matrix). NOTE that this
-      // keeps the events related to any entity idx re-discoverable: find "row"
-      // of entity, and iterate from entity idx + 1 until the end.
-      // E.g., find events related to entity 3:
-      //   1 2 3 4 5        1. Entity 3 is associated with events B, E, H, I
-      // 1[  A B C D]       2. Get to the column indexing matrix indexes 1 and 4
-      // 2[    E F G]       3. Compute indexes (5-1)-3=1 and ((5-1)+(5-2))-3=4
-      // 3[      H I]       4. Get to the row indexing matrix indexes 7 and 8
-      // 4[        J]       5. Compute starting index (5-1)+(5-2)=4+3=7
-      // 5[         ]       6. Robert is your parent's brother.
-      APPEND_T_ARRAY(self->collision_history, CollisionEvent, event);
+      APPEND_T_BLOCK(self->collisions, event);
 
       if (self->debug) {
         if (collision.happened) {
-          DEBUG__draw_rectangle(self->debug, a->body.aabb, YELLOW);
-          DEBUG__draw_rectangle(self->debug, b->body.aabb, SKYBLUE);
+          DEBUG__draw_colliding(self->debug, a->body.aabb, b->body.aabb);
         }
       }
     }
@@ -779,20 +883,26 @@ void MorteGame__resolve_collision_SNAKE(MorteGame *self, CollisionEvent event) {
 }
 
 void MorteGame__resolve_collision_GULL(MorteGame *self, CollisionEvent event) {
-  switch (event.target->type) {
+  Entity *actor = &self->entities.data[event.actor_handle];
+  Entity *target = &self->entities.data[event.target_handle];
+
+  switch (target->type) {
   case PRIEST:
     switch (event.type) {
     case COLLISION_ENTER:
-      if (event.actor->state == NONE && event.target->state == NONE) {
+      if (actor->state == ACTIVE && target->state == ACTIVE) {
         // Pick up the priest with talons.
-        event.actor->state = DRAGGING;
-        event.target->state = DRAGGED;
-        event.actor->drag_target = event.target;
+        actor->state = DRAGGING;
+        target->state = DRAGGED;
+        // TODO: Lol to not go insane with updating all these references to
+        // other entities, need some reference table that is updated and stays
+        // the same memory-location wise xd. "EntityRegistry"???
+        actor->drag_target_handle = event.target_handle;
       }
       break;
     case COLLISION_EXIT:
       // Set Priest finally free.
-      event.target->state = NONE;
+      target->state = ACTIVE;
       break;
     }
     break;
@@ -804,8 +914,11 @@ void MorteGame__resolve_collision_PRIEST(MorteGame *self,
 
 void MorteGame__resolve_collision_GRENADE(MorteGame *self,
                                           CollisionEvent event) {
-  if (event.target->category == UGGY && event.target->type != PRIEST) {
-    MorteGame__remove_entity(self, event.target_handle);
+  Entity *actor = &self->entities.data[event.actor_handle];
+  Entity *target = &self->entities.data[event.target_handle];
+
+  if (target->category == UGGY && target->type != PRIEST) {
+    self->entities.data[event.actor_handle].state = NONE;
   }
 }
 
@@ -827,29 +940,32 @@ void MorteGame__resolve_collision(MorteGame *self, CollisionEvent event) {
     return;
   }
 
-  printf("%s : %s (%p) <> %s (%p)\n", CollisionEventType__to_string(event.type),
-         EntityType__to_string(event.actor->type), event.actor,
-         EntityType__to_string(event.target->type), event.target);
+  Entity *actor = &self->entities.data[event.actor_handle];
+  Entity *target = &self->entities.data[event.target_handle];
 
-  if (event.actor->category == UGGY) {
-    switch (event.target->type) {
+  // printf("%-15s : %-8s [%ld] (%p) <> %-8s [%ld] (%p)\n",
+  //        CollisionEventType__to_string(event.type),
+  //        EntityType__to_string(event.actor->type), event.actor_handle,
+  //        event.actor, EntityType__to_string(event.target->type),
+  //        event.target_handle, event.target);
+
+  if (actor->category == UGGY) {
+    switch (target->type) {
     case WALL:
       // Separate the collider from the wall.
-      event.actor->body.aabb.x -=
-          event.collision.direction.x * event.collision.depth;
-      event.actor->body.aabb.y -=
-          event.collision.direction.y * event.collision.depth;
+      actor->body.aabb.x -= event.collision.direction.x * event.collision.depth;
+      actor->body.aabb.y -= event.collision.direction.y * event.collision.depth;
 
       // Stop when dropping onto a platform.
       if (float__eq(event.collision.direction.y, DOWN.y)) {
-        event.actor->body.velocity.y = 0;
-        event.actor->body.impulse.y = 0;
+        actor->body.velocity.y = 0;
+        actor->body.impulse.y = 0;
       }
       break;
     }
   }
 
-  switch (event.actor->type) {
+  switch (actor->type) {
     /////////////////////////////////////////////////////////////////////////////
     // PROPS
   case WALL:
@@ -1017,9 +1133,9 @@ MorteGame MorteGame__initialize(DEBUG *debug_instance) {
       .view_size = (Vector2){WINDOW_WIDTH, WINDOW_HEIGHT},
       .gravity = 10.0f,
       .player = NULL,
-      .entities = NEW_T_ARRAY(EntityArray, Entity),
-      .collision_history =
-          WITH_SIZE_T_ARRAY(CollisionEventArray, CollisionEvent, 256 * 256),
+      .entities = NEW_T_ARRAY(EntityArray, Entity, 256),
+      // NOTE: Must be the size of entities array squared!
+      .collisions = NEW_T_ARRAY(CollisionEventArray, CollisionEvent, 256 * 256),
       .debug = debug_instance,
   };
 
@@ -1029,6 +1145,9 @@ MorteGame MorteGame__initialize(DEBUG *debug_instance) {
 
   // ---------------------------------------------------------------------------
   // Load content.
+  game.assets.stubb_frames =
+      // TODO: Make asset for stubb.
+      Frames__from_path_template("content/uggies/pappi.png", 1, 0);
   game.assets.gull_frames = Frames__from_path_template(
       "content/uggies/gull/lokki%04d.png", ANIMATION_FRAME_COUNT_GULL,
       ANIMATION_LENGTH_MILLIS_GULL);
@@ -1049,7 +1168,7 @@ MorteGame MorteGame__initialize(DEBUG *debug_instance) {
   MorteGame__spawn_entity(&game, PRIEST);
 
   if (game.debug) {
-    MorteGame__spawn_entity(&game, GULL);
+    // MorteGame__spawn_entity(&game, GULL);
   }
 
   game.ui = (UI){.border = LoadTexture("content/border.png"),
@@ -1116,7 +1235,8 @@ MorteGame MorteGame__reset(MorteGame *self, DEBUG *debug_instance) {
   }
 }
 
-void MorteGame__behave_entity(MorteGame *self, Entity *entity, Time time) {
+void MorteGame__behave_entity(MorteGame *self, size_t entity_idx, Time time) {
+  Entity *entity = &self->entities.data[entity_idx];
   switch (entity->type) {
   case WALL:
     break;
@@ -1128,12 +1248,12 @@ void MorteGame__behave_entity(MorteGame *self, Entity *entity, Time time) {
     break;
   case GULL:
     if (entity->state == DRAGGING) {
+      Entity *drag_target = &self->entities.data[entity->drag_target_handle];
       if (entity->body.aabb.y < 30.0f) {
         // Drop the target to ground.
-        entity->state = NONE;
-        entity->drag_target->body.velocity =
-            Vector2Scale(entity->body.velocity, 0.5f);
-        entity->drag_target = NULL;
+        entity->state = ACTIVE;
+        drag_target->body.velocity = Vector2Scale(entity->body.velocity, 0.5f);
+        drag_target = NULL;
       } else {
         // Keep pulling the target higher into the sky.
         entity->body.impulse = (Vector2){
@@ -1143,13 +1263,12 @@ void MorteGame__behave_entity(MorteGame *self, Entity *entity, Time time) {
 
         // Position the drag target with the grabbing talons.
         Vector2 actor_center = Rectangle__absolute_center(entity->body.aabb);
-        entity->drag_target->body.aabb.x =
-            actor_center.x - entity->drag_target->body.aabb.width / 2.1f;
-        entity->drag_target->body.aabb.y =
-            actor_center.y + entity->body.aabb.y / 4.0f;
+        drag_target->body.aabb.x =
+            actor_center.x - drag_target->body.aabb.width / 2.1f;
+        drag_target->body.aabb.y = actor_center.y + entity->body.aabb.y / 4.0f;
 
         // Prevent accumulating gravity on drag target while airborne.
-        entity->drag_target->body.velocity = (Vector2){0};
+        drag_target->body.velocity = (Vector2){0};
       }
     }
     if (entity->body.aabb.y > 30.0f) {
@@ -1211,7 +1330,7 @@ void MorteGame__behave_entity(MorteGame *self, Entity *entity, Time time) {
         entity->hurt_time = time.elapsed;
       }
       break;
-    case NONE:
+    case ACTIVE:
       if (self->user_input.throw_grenade) {
         MorteGame__spawn_entity(self, GRENADE);
       }
@@ -1223,6 +1342,12 @@ void MorteGame__behave_entity(MorteGame *self, Entity *entity, Time time) {
         Vector2Length(entity->body.velocity) /
         Vector2Length(self->constants.grenade_launch_velocity);
     entity->rotation += 10.0f * spin_multiplier;
+
+    if (!CheckCollisionRecs(
+            entity->body.aabb,
+            (Rectangle){-LEVEL_WIDTH / 2, 0, LEVEL_WIDTH, LEVEL_HEIGHT})) {
+      entity->state = NONE;
+    }
     break;
   }
 
@@ -1318,22 +1443,8 @@ void MorteGame__draw(MorteGame *self, Time time) {
     MorteGame__draw_entity(self, entity);
 
     if (self->debug) {
-      const char *state_text;
-      switch (entity.state) {
-      case NONE:
-        state_text = "None";
-        break;
-      case DRAGGING:
-        state_text = "Dragging";
-        break;
-      case DRAGGED:
-        state_text = "Dragged";
-        break;
-      default:
-        state_text = "UNDEFINED";
-        break;
-      }
-      DrawText(state_text, entity.body.aabb.x + entity.body.aabb.width + 10,
+      DrawText(EntityState__to_string(entity.state),
+               entity.body.aabb.x + entity.body.aabb.width + 10,
                entity.body.aabb.y, 10, WHITE);
 
       char health_text[0 + 8] = "-0000\0";
@@ -1360,7 +1471,7 @@ void MorteGame__draw(MorteGame *self, Time time) {
               self->user_input.cursor_position.y, WHITE);
 
   if (self->debug) {
-    DEBUG__draw(self->debug);
+    DEBUG__draw_in_world(self->debug);
   }
 
   EndMode2D();
@@ -1391,12 +1502,7 @@ void MorteGame__draw(MorteGame *self, Time time) {
   if (self->debug) {
     DrawText("DEBUG", WINDOW_WIDTH / 2 - 84, 35, 50, GREEN);
 
-    char fps_text[4] = "NaN\0";
-    int fps = 1.0f / time.delta;
-    if (fps < 1000) {
-      sprintf(fps_text, "%d", fps);
-    }
-    DrawText(fps_text, WINDOW_WIDTH - 100, 35, 50, GREEN);
+    DEBUG__draw_in_camera(self->debug);
   }
 
   if (self->is_paused) {
@@ -1489,15 +1595,26 @@ enum GameStatus MorteGame__process_meta_input(MorteGame *self,
 
 /* Perform game logic updates. */
 void MorteGame__update(MorteGame *self, Time time) {
+  if (self->debug) {
+    int fps = 1.0f / time.delta;
+    DEBUG__draw_labelled_int(self->debug, 3, StrSlice__from("FPS"), fps);
+  }
+
   MorteGame__update_user_input(self);
 
   for (size_t i = 0; i < self->entities.length; i++) {
-    MorteGame__behave_entity(self, &self->entities.data[i], time);
+    MorteGame__behave_entity(self, i, time);
+  }
+
+  int DEBUG_entity_types[WINE];
+  for (size_t i = 0; i < WINE; i++) {
+    DEBUG_entity_types[i] = 0;
   }
 
   // Integrate movement.
   for (size_t i = 0; i < self->entities.length; i++) {
-    PhysicsBody *body = &self->entities.data[i].body;
+    Entity *entity = &self->entities.data[i];
+    PhysicsBody *body = &entity->body;
 
     // Semi-implicit Euler integration (velocity _before_ position).
     body->velocity.x += body->impulse.x * time.delta;
@@ -1505,15 +1622,13 @@ void MorteGame__update(MorteGame *self, Time time) {
     body->aabb.x += body->velocity.x * time.delta;
     body->aabb.y += body->velocity.y * time.delta;
 
-    if (self->debug) {
-      // Debug the physics body movement result.
-      DEBUG__draw_rectangle(self->debug, body->aabb, MAGENTA);
-    }
-
     // NOTE: Reset impulses for next frame.
     body->impulse = (Vector2){0};
 
     if (self->debug) {
+      // Debug the physics body movement result.
+      DEBUG__draw_rectangle(self->debug, body->aabb, MAGENTA);
+
       float vl = Vector2Length(body->velocity);
       if (vl > 0) {
         DEBUG__draw_direction(self->debug, body->aabb.x + body->aabb.width / 2,
@@ -1521,28 +1636,33 @@ void MorteGame__update(MorteGame *self, Time time) {
                               body->velocity.x / vl, body->velocity.y / vl, vl,
                               GREEN);
       }
+
+      if (entity->state != NONE) {
+        DEBUG_entity_types[entity->type]++;
+      }
     }
   }
 
-  // Check and resolve collisions in bulk to avoid movement between
-  // collisions (i.e., in the same frame X collides with Y and immediately
-  // moves out of the way, but then Z does not detect collision with the now
-  // moved X).
+  if (self->debug) {
+    // Debug the amounts of different live entities.
+    int total = 0;
+    for (size_t i = 0; i < WINE; i++) {
+      int count = DEBUG_entity_types[i];
+      DEBUG__draw_labelled_int(self->debug, 3,
+                               StrSlice__from(EntityType__to_string(i)), count);
+      total += count;
+    }
+    DEBUG__draw_labelled_int(self->debug, 3, StrSlice__from("TOTAL"), total);
+  }
+
+  // The collisions check and resolve is done separately in bulks to avoid
+  // movement between collisions (i.e., in the same frame X collides with Y
+  // and immediately moves out of the way, but then Z does not detect
+  // collision with the now moved X).
   MorteGame__collisions(self, time);
 
-  for (size_t i = 0; i < self->collision_history.length; i++) {
-    CollisionEvent original = self->collision_history.data[i];
-    MorteGame__resolve_collision(self, original);
-
-    // Because of how collision checking is implemented ((N^2 - N) / 2), the
-    // pair needs to be re-handled "flipped" so that both entities resolve
-    // while being the actor once.
-    CollisionEvent flipped = original; // Copy fields for editing.
-    flipped.actor = original.target;
-    flipped.target = original.actor;
-    flipped.collision.direction =
-        Vector2Scale(original.collision.direction, -1.0f);
-    MorteGame__resolve_collision(self, flipped);
+  for (size_t i = 0; i < self->collisions.length; i++) {
+    MorteGame__resolve_collision(self, self->collisions.data[i]);
   }
 
   MorteGame__focus_view_on(self, self->player->body.aabb);
@@ -1569,6 +1689,26 @@ void MorteGame__update(MorteGame *self, Time time) {
   for (int i = 0; i < self->entities.length; i++) {
     Animation__update(&self->entities.data[i].animation, time);
   }
+
+  if (self->debug) {
+    // Debug all entities ordered in their array.
+    for (size_t i = 0; i < self->entities.length; i++) {
+      DEBUG__draw_labelled_int(
+          self->debug, 2,
+          StrSlice__new(EntityType__to_string(self->entities.data[i].type), 2),
+          i);
+    }
+  }
+
+  // Update entities and references regarding any "null" ones in the
+  // collections.
+  for (size_t i = 0; i < self->entities.length;) {
+    if (self->entities.data[i].state == NONE) {
+      MorteGame__remove_entity(self, i);
+    } else {
+      i++;
+    }
+  }
 }
 
 int main(void) {
@@ -1581,8 +1721,9 @@ int main(void) {
   // DEBUG is a singleton and thus needs to be separated from game
   // (dependency injection).
   DEBUG debug_instance = {
-      .draw_queue = NEW_T_ARRAY(DEBUG_visualArray, DEBUG_visual),
+      .draw_queue = NEW_T_ARRAY(DEBUG_visualArray, DEBUG_visual, 256),
       .pause_game_after_this_frame = false,
+      .ui_column_rows = {0},
   };
 
   MorteGame game = MorteGame__reset(NULL, &debug_instance);
@@ -1602,7 +1743,7 @@ int main(void) {
     case GAME_DO_RUN:
       // Refresh debug drawing ready for this next frame frame.
       if (game.debug) {
-        game.debug->draw_queue.length = 0;
+        DEBUG__reset(game.debug);
       }
 
       MorteGame__update(&game, time);
