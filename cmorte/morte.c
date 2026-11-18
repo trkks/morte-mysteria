@@ -84,8 +84,10 @@
  */
 #define APPEND_T_BLOCK(list, item)                                             \
   {                                                                            \
-    list.data[list.length] = item;                                             \
-    list.length += 1;                                                          \
+    if (list.length < list.size) {                                             \
+      list.data[list.length] = item;                                           \
+      list.length += 1;                                                        \
+    }                                                                          \
   }
 
 /* Add an element to the end of a dynamically growing list.
