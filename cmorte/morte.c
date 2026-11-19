@@ -570,7 +570,7 @@ const char *const EntityType__to_string(enum EntityType self) {
 };
 
 enum EntityState {
-  NONE = 0,
+  REMOVED = 0, /* This state doubles as flag to remove entities at runtime. */
   ACTIVE,
   DRAGGING,
   DRAGGED,
@@ -705,25 +705,15 @@ const MorteGameConstants DEFAULT_MORTE_GAME_CONSTANTS = {
     .grenade_launch_velocity = (Vector2){500, -250},
 };
 
-typedef struct {
-  Frames stubb_frames;
-  Frames cursor_frames;
-  Frames gull_frames;
-  Frames priest_frames;
-  Frames priest_eye_frames;
-  Frames grenade_frames;
-} MorteGameAssets;
-
-// TODO: Simplify this into an enum that indexes to a continuous array of
-// frames' starting points for straightforward cleanup?
-void MorteGameAssets__free(MorteGameAssets self) {
-  Frames__free(self.stubb_frames);
-  Frames__free(self.cursor_frames);
-  Frames__free(self.gull_frames);
-  Frames__free(self.priest_frames);
-  Frames__free(self.priest_eye_frames);
-  Frames__free(self.grenade_frames);
-}
+/* Enum for different visual assets of entities. */
+enum MorteGameAsset {
+  ASSET__STUBB = 0,
+  ASSET__CURSOR,
+  ASSET__GULL,
+  ASSET__PRIEST,
+  ASSET__PRIEST_EYE,
+  ASSET__GRENADE,
+};
 
 DECLARE_T_ARRAY(EntityArray, Entity);
 DECLARE_T_ARRAY(CollisionEventArray, CollisionEvent);
@@ -735,7 +725,7 @@ typedef struct {
   Vector2 view_size;
   float gravity;
   UserInput user_input;
-  MorteGameAssets assets;
+  Frames assets[ASSET__GRENADE + 1];
   Animation cursor_animation;
   Camera2D camera;
   // Convenience handle to the player Entity.
@@ -750,11 +740,9 @@ typedef struct {
 } MorteGame;
 
 void MorteGame__free(MorteGame *self) {
-  MorteGameAssets__free(self->assets);
-
-  // NOTE: Need to destroy this before destroying player along with other
-  // entities.
-  UnloadTexture(self->player->eye_texture);
+  for (size_t i = 0; i < ASSET__GRENADE + 1; i++) {
+    Frames__free(self->assets[i]);
+  }
 
   free(self->entities.data);
 
@@ -827,7 +815,7 @@ void MorteGame__collisions(MorteGame *self, Time time) {
     for (size_t j = 0; j < self->entities.length; j++) {
       Entity *b = &self->entities.data[j];
 
-      if (i == j || a->state == NONE || b->state == NONE) {
+      if (i == j || a->state == REMOVED || b->state == REMOVED) {
         CollisionEvent noop = {.type = NOT_COLLIDING};
         APPEND_T_BLOCK(self->collisions, noop);
         continue;
@@ -920,7 +908,7 @@ void MorteGame__resolve_collision_GRENADE(MorteGame *self,
   Entity *target = &self->entities.data[event.target_handle];
 
   if (target->category == UGGY && target->type != PRIEST) {
-    self->entities.data[event.actor_handle].state = NONE;
+    actor->state = REMOVED;
   }
 }
 
@@ -1050,7 +1038,7 @@ void MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
   case SNAKE:
     break;
   case GULL: {
-    Animation animation = Animation__from_frames(self->assets.gull_frames);
+    Animation animation = Animation__from_frames(self->assets[ASSET__GULL]);
     animation.state = LOOPING;
 
     PhysicsBody body =
@@ -1070,7 +1058,7 @@ void MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
       exit(1);
     }
 
-    Animation animation = Animation__from_frames(self->assets.priest_frames);
+    Animation animation = Animation__from_frames(self->assets[ASSET__PRIEST]);
 
     PhysicsBody body = PhysicsBody__new(
         (Rectangle){-LEVEL_WIDTH / 2,
@@ -1083,13 +1071,13 @@ void MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
 
     entity.health = PLAYER_MAX_HEALTH;
     // TODO: Make into an animation for blinking eyes?
-    entity.eye_texture = *self->assets.priest_eye_frames.content;
+    entity.eye_texture = self->assets[ASSET__PRIEST_EYE].content[0];
 
     self->player = MorteGame__add_entity(self, entity);
   } break;
 
   case GRENADE: {
-    Animation animation = Animation__from_frames(self->assets.grenade_frames);
+    Animation animation = Animation__from_frames(self->assets[ASSET__GRENADE]);
 
     Vector2 offset = {
         self->player->body.aabb.x + self->player->body.aabb.width / 2 +
@@ -1147,24 +1135,24 @@ MorteGame MorteGame__initialize(DEBUG *debug_instance) {
 
   // ---------------------------------------------------------------------------
   // Load content.
-  game.assets.stubb_frames =
+  game.assets[ASSET__STUBB] =
       // TODO: Make asset for stubb.
       Frames__from_path_template("content/uggies/pappi.png", 1, 0);
-  game.assets.gull_frames = Frames__from_path_template(
+  game.assets[ASSET__GULL] = Frames__from_path_template(
       "content/uggies/gull/lokki%04d.png", ANIMATION_FRAME_COUNT_GULL,
       ANIMATION_LENGTH_MILLIS_GULL);
-  game.assets.cursor_frames = Frames__from_path_template(
+  game.assets[ASSET__CURSOR] = Frames__from_path_template(
       "content/kursori/kursori00%02d.png", ANIMATION_FRAME_COUNT_CURSOR,
       ANIMATION_LENGTH_MILLIS_CURSOR);
-  game.assets.priest_frames =
+  game.assets[ASSET__PRIEST] =
       Frames__from_path_template("content/uggies/pappi.png", 1, 0);
-  game.assets.priest_eye_frames =
+  game.assets[ASSET__PRIEST_EYE] =
       Frames__from_path_template("content/silma.png", 1, 0);
-  game.assets.grenade_frames =
+  game.assets[ASSET__GRENADE] =
       Frames__from_path_template("content/loot/grenade.png", 1, 0);
 
   // Initialize entities.
-  game.cursor_animation = Animation__from_frames(game.assets.cursor_frames);
+  game.cursor_animation = Animation__from_frames(game.assets[ASSET__CURSOR]);
   game.cursor_animation.state = LOOPING;
 
   MorteGame__spawn_entity(&game, PRIEST);
@@ -1348,7 +1336,7 @@ void MorteGame__behave_entity(MorteGame *self, size_t entity_idx, Time time) {
     if (!CheckCollisionRecs(
             entity->body.aabb,
             (Rectangle){-LEVEL_WIDTH / 2, 0, LEVEL_WIDTH, LEVEL_HEIGHT})) {
-      entity->state = NONE;
+      entity->state = REMOVED;
     }
     break;
   }
@@ -1639,7 +1627,7 @@ void MorteGame__update(MorteGame *self, Time time) {
                               GREEN);
       }
 
-      if (entity->state != NONE) {
+      if (entity->state != REMOVED) {
         DEBUG_entity_types[entity->type]++;
       }
     }
@@ -1705,7 +1693,7 @@ void MorteGame__update(MorteGame *self, Time time) {
   // Update entities and references regarding any "null" ones in the
   // collections.
   for (size_t i = 0; i < self->entities.length;) {
-    if (self->entities.data[i].state == NONE) {
+    if (self->entities.data[i].state == REMOVED) {
       MorteGame__remove_entity(self, i);
     } else {
       i++;
