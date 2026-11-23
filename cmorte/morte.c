@@ -1707,16 +1707,6 @@ void MorteGame__update(MorteGame *self, Time time) {
 
   Animation__update(&self->cursor_animation, time);
 
-  if (self->debug) {
-    // Debug all entities ordered in their array.
-    for (size_t i = 0; i < self->entities.length; i++) {
-      DEBUG__draw_labelled_int(
-          self->debug, 2,
-          StrSlice__new(EntityType__to_string(self->entities.data[i].type), 2),
-          i);
-    }
-  }
-
   // Update entities and references regarding any "null" ones in the
   // collections.
   for (size_t i = 0; i < self->entities.length;) {
