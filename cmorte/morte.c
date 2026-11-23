@@ -1042,8 +1042,8 @@ void MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
     animation.state = LOOPING;
 
     PhysicsBody body =
-        PhysicsBody__new((Rectangle){self->player->body.aabb.x + 100,
-                                     self->player->body.aabb.y - 100,
+        PhysicsBody__new((Rectangle){self->player->body.aabb.x + 70,
+                                     self->player->body.aabb.y - 75,
                                      animation.frames.content[0].width,
                                      animation.frames.content[0].height},
                          20);
@@ -1158,7 +1158,7 @@ MorteGame MorteGame__initialize(DEBUG *debug_instance) {
   MorteGame__spawn_entity(&game, PRIEST);
 
   if (game.debug) {
-    // MorteGame__spawn_entity(&game, GULL);
+    MorteGame__spawn_entity(&game, GULL);
   }
 
   game.ui = (UI){.border = LoadTexture("content/border.png"),
@@ -1474,20 +1474,45 @@ void MorteGame__draw(MorteGame *self, Time time) {
   // christianity.
   float t_health = (float)self->player->health / (float)PLAYER_MAX_HEALTH;
   Color cross_color = ColorLerp(GetColor(0x221111FF), RED, t_health);
-  Vector2 cross_v_pos =
-      (Vector2){HUD_MARGIN + BORDER_THICKNESS + self->ui.cross[1].width / 2 -
-                    self->ui.cross[0].width / 2,
-                HUD_MARGIN + BORDER_THICKNESS};
-  float decline = float__lerp(self->ui.cross[0].height * 0.7,
-                              self->ui.cross[0].height * 0.3, t_health);
-  Vector2 cross_h_pos = (Vector2){
-      cross_v_pos.x - self->ui.cross[1].width / 2 + self->ui.cross[0].width / 2,
-      cross_v_pos.y - self->ui.cross[1].height / 2 + decline};
-  // The positions must be scaled for window size.
-  cross_v_pos = Vector2Scale(cross_v_pos, WINDOW_SCALE);
-  cross_h_pos = Vector2Scale(cross_h_pos, WINDOW_SCALE);
-  DrawTextureEx(self->ui.cross[0], cross_v_pos, 0, WINDOW_SCALE, cross_color);
-  DrawTextureEx(self->ui.cross[1], cross_h_pos, 0, WINDOW_SCALE, cross_color);
+  float cross_rot = (1.0 - t_health) * 180.0;
+
+  Vector2 cross_pos =
+      (Vector2){HUD_MARGIN + BORDER_THICKNESS + self->ui.cross[0].height / 2,
+                HUD_MARGIN + BORDER_THICKNESS + self->ui.cross[0].height / 2};
+  DrawTexturePro(self->ui.cross[0],
+                 (Rectangle){
+                     0,
+                     0,
+                     self->ui.cross[0].width,
+                     self->ui.cross[0].height,
+                 },
+                 (Rectangle){
+                     cross_pos.x * WINDOW_SCALE,
+                     cross_pos.y * WINDOW_SCALE,
+                     self->ui.cross[0].width * WINDOW_SCALE,
+                     self->ui.cross[0].height * WINDOW_SCALE,
+                 },
+                 (Vector2){self->ui.cross[0].width / 2 * WINDOW_SCALE,
+                           self->ui.cross[0].height / 2 * WINDOW_SCALE},
+                 cross_rot, cross_color);
+
+  DrawTexturePro(self->ui.cross[1],
+                 (Rectangle){
+                     0,
+                     0,
+                     self->ui.cross[1].width,
+                     self->ui.cross[1].height,
+                 },
+                 (Rectangle){
+                     cross_pos.x * WINDOW_SCALE,
+                     cross_pos.y * WINDOW_SCALE,
+                     self->ui.cross[1].width * WINDOW_SCALE,
+                     self->ui.cross[1].height * WINDOW_SCALE,
+                 },
+                 (Vector2){self->ui.cross[1].width / 2 * WINDOW_SCALE,
+                           self->ui.cross[1].height / 2 * WINDOW_SCALE +
+                               self->ui.cross[0].height * 0.35},
+                 cross_rot, cross_color);
 
   if (self->debug) {
     DrawText("DEBUG", WINDOW_WIDTH / 2 - 84, 35, 50, GREEN);
@@ -1679,6 +1704,8 @@ void MorteGame__update(MorteGame *self, Time time) {
   for (int i = 0; i < self->entities.length; i++) {
     Animation__update(&self->entities.data[i].animation, time);
   }
+
+  Animation__update(&self->cursor_animation, time);
 
   if (self->debug) {
     // Debug all entities ordered in their array.
