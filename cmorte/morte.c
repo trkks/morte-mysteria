@@ -1319,19 +1319,20 @@ void MorteGame__behave_entity(MorteGame *self, size_t entity_idx, Time time) {
       horizontal.x = 0;
     }
 
-    if (float__eq(self->player->body.velocity.y, 0)) {
+    bool on_ground = float__eq(self->player->body.velocity.y, 0);
+    if (on_ground) {
+      // Apply straight to velocity in order to avoid having to wait speeding
+      // up.
+      entity->body.velocity.x = horizontal.x;
+
       // Jump from the ground into the air.
       if (self->user_input.jump) {
         entity->body.velocity.y = -self->constants.player_jump_speed;
       }
     } else {
       // Make air-strafing a bit harder than ground movement.
-      entity->body.impulse.x *= 0.95f;
+      entity->body.impulse.x = horizontal.x * 2.0f;
     }
-
-    // Apply straight to velocity in order to avoid having to wait speeding
-    // up.
-    entity->body.velocity.x = horizontal.x;
 
     if (time.elapsed < entity->hurt_time + ENTITY_INVINCIBILITY_TIME_SECONDS) {
       double hurt_t = (time.elapsed - entity->hurt_time) /
