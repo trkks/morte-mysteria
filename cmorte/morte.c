@@ -1294,7 +1294,7 @@ void MorteGame__behave_entity(MorteGame *self, size_t entity_idx, Time time) {
       entity->body.impulse.y = -420.0f * Clamp(frand(), 0.8f, 1.0f);
     }
 
-    float floating = fmin(30.0f, fabs(30.0f - entity->body.velocity.x));
+    float floating = fmin(130.0f, fabs(130.0f - entity->body.velocity.x));
     float d = Rectangle__absolute_center(self->player->body.aabb).x -
               Rectangle__absolute_center(entity->body.aabb).x;
     float homing = d > 0.0f ? 1.0f : -1.0f;
