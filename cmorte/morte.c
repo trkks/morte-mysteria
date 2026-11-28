@@ -1,5 +1,19 @@
 /*******************************************************************************************
  * Morte mysteria
+ *
+ * TODO:
+ * - Grenade blastwave
+ * - Gull kill animation
+ * - Gull death animation
+ * - Rest of the uggies
+ * - Rest of the loots
+ * - Better hitboxes
+ * - Lootboxes
+ * - Sound effects
+ * - Dynamic music
+ * - Dynamic uggy spawning
+ * - Particle blood
+ * - Opening cutscene
  ********************************************************************************************/
 
 #include <math.h>
@@ -323,6 +337,7 @@ void DEBUG__free(DEBUG *self) { free(self->draw_queue.data); }
 
 // -----------------------------------------------------------------------------
 
+// Return random number between 0 and 1 inclusive.
 float frand() { return (float)rand() / (float)RAND_MAX; }
 
 bool float__eq(float a, float b) { return b - E < a && a < b + E; }
@@ -924,7 +939,7 @@ void MorteGame__resolve_collision_MUSHROOM(MorteGame *self,
 
 void MorteGame__resolve_collision_WINE(MorteGame *self, CollisionEvent event) {}
 
-/* Select the matching method to handle collision for the c.actor. */
+/* Select the matching method to handle collision for the event.actor. */
 void MorteGame__resolve_collision(MorteGame *self, CollisionEvent event) {
   if (event.type == NOT_COLLIDING) {
     return;
@@ -939,6 +954,7 @@ void MorteGame__resolve_collision(MorteGame *self, CollisionEvent event) {
   //        event.actor, EntityType__to_string(event.target->type),
   //        event.target_handle, event.target);
 
+  // Broader category-based collisions.
   if (actor->category == UGGY) {
     switch (target->type) {
     case WALL:
@@ -955,6 +971,7 @@ void MorteGame__resolve_collision(MorteGame *self, CollisionEvent event) {
     }
   }
 
+  // Finer type-based collisions.
   switch (actor->type) {
     /////////////////////////////////////////////////////////////////////////////
     // PROPS
@@ -1009,11 +1026,11 @@ void MorteGame__focus_view_on(MorteGame *self, Rectangle object) {
   self->camera.target =
       // Floor()ing prevents jittering when moving the camera along.
       (Vector2){floor(Clamp(object.x + object.width / 2,
-                            -LEVEL_WIDTH / 2 + self->view_size.x / 4,
-                            LEVEL_WIDTH / 2 - self->view_size.x / 4)),
+                            -LEVEL_WIDTH / 2 + self->view_size.x / 2,
+                            LEVEL_WIDTH / 2 - self->view_size.x / 2)),
                 fmax(object.y + (object.height - LEVEL_HEIGHT), 0)};
 
-  self->camera.offset = (Vector2){self->view_size.x / 2, 0};
+  self->camera.offset = (Vector2){self->view_size.x, 0};
 
   if (self->debug) {
     DEBUG__draw_point(self->debug, self->camera.target.x, self->camera.target.y,
@@ -1024,6 +1041,9 @@ void MorteGame__focus_view_on(MorteGame *self, Rectangle object) {
     DEBUG__draw_point(self->debug, 0, 0, WHITE);
   }
 }
+
+/* Make the gull follow the given target */
+void MorteGame__GULL_follow(Entity *gull, Entity target) {}
 
 void MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
   printf("Spawning entity '%s'\n", EntityType__to_string(type));
@@ -1040,17 +1060,26 @@ void MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
   case GULL: {
     Animation animation = Animation__from_frames(self->assets[ASSET__GULL]);
     animation.state = LOOPING;
+    float half = self->view_size.x / 2;
+    Vector2 gull_spawn = {
+        // Pick random spot around current view center.
+        self->camera.target.x +
+            Clamp(self->view_size.x * (frand() - 0.5f), -half,
+                  half - self->assets[ASSET__GULL].content[0].width),
+        // Spawn above from the sky.
+        self->camera.target.y - self->assets[ASSET__GULL].content[0].height};
 
     PhysicsBody body =
-        PhysicsBody__new((Rectangle){self->player->body.aabb.x + 70,
-                                     self->player->body.aabb.y - 75,
+        PhysicsBody__new((Rectangle){gull_spawn.x, gull_spawn.y,
                                      animation.frames.content[0].width,
                                      animation.frames.content[0].height},
                          20);
 
     Entity entity = Entity__new(GULL, body, animation);
 
-    MorteGame__add_entity(self, entity);
+    Entity *gull = MorteGame__add_entity(self, entity);
+    // Apply gravity which currently only concerns entities _moving_ in the air.
+    gull->body.velocity.y = 1.0f;
   } break;
   case PRIEST: {
     if (self->player != NULL) {
@@ -1120,7 +1149,6 @@ MorteGame MorteGame__initialize(DEBUG *debug_instance) {
       .is_paused = false,
       .is_game_over = false,
       .constants = DEFAULT_MORTE_GAME_CONSTANTS,
-      .view_size = (Vector2){WINDOW_WIDTH, WINDOW_HEIGHT},
       .gravity = 10.0f,
       .player = NULL,
       .entities = NEW_T_ARRAY(EntityArray, Entity, 256),
@@ -1131,7 +1159,8 @@ MorteGame MorteGame__initialize(DEBUG *debug_instance) {
 
   game.camera = (Camera2D){0};
   game.camera.zoom = WINDOW_SCALE;
-  game.view_size = (Vector2){WINDOW_WIDTH, WINDOW_HEIGHT};
+  game.view_size = Vector2Scale((Vector2){WINDOW_WIDTH, WINDOW_HEIGHT},
+                                1.0f / game.camera.zoom);
 
   // ---------------------------------------------------------------------------
   // Load content.
@@ -1262,16 +1291,14 @@ void MorteGame__behave_entity(MorteGame *self, size_t entity_idx, Time time) {
       }
     }
     if (entity->body.aabb.y > 30.0f) {
-      float floating = fmin(30.0f, fabs(30.0f - entity->body.velocity.x));
-      float homing = Rectangle__absolute_center(self->player->body.aabb).x >
-                             Rectangle__absolute_center(entity->body.aabb).x
-                         ? 1.0f
-                         : -1.0f;
-      entity->body.impulse = (Vector2){
-          .x = floating * homing * Clamp(frand(), 0.8f, 1.0f),
-          .y = -300.0 * Clamp(frand(), 0.8f, 1.0f),
-      };
+      entity->body.impulse.y = -420.0f * Clamp(frand(), 0.8f, 1.0f);
     }
+
+    float floating = fmin(30.0f, fabs(30.0f - entity->body.velocity.x));
+    float d = Rectangle__absolute_center(self->player->body.aabb).x -
+              Rectangle__absolute_center(entity->body.aabb).x;
+    float homing = d > 0.0f ? 1.0f : -1.0f;
+    entity->body.impulse.x = floating * homing * Clamp(frand(), 0.8f, 1.0f);
     break;
   case PRIEST:
     // Game over.
