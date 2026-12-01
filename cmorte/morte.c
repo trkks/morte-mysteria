@@ -1042,9 +1042,6 @@ void MorteGame__focus_view_on(MorteGame *self, Rectangle object) {
   }
 }
 
-/* Make the gull follow the given target */
-void MorteGame__GULL_follow(Entity *gull, Entity target) {}
-
 void MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
   printf("Spawning entity '%s'\n", EntityType__to_string(type));
   switch (type) {
@@ -1185,6 +1182,8 @@ MorteGame MorteGame__initialize(DEBUG *debug_instance) {
   game.cursor_animation.state = LOOPING;
 
   MorteGame__spawn_entity(&game, PRIEST);
+  // Initial focus to set spawn points relative to priest.
+  MorteGame__focus_view_on(&game, game.player->body.aabb);
 
   if (game.debug) {
     MorteGame__spawn_entity(&game, GULL);
