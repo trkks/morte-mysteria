@@ -885,8 +885,16 @@ void MorteGame__collisions(MorteGame *self, Time time) {
 
 Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
   printf("Spawning entity '%s'\n", EntityType__to_string(type));
-  // TODO: Some default/stub?
-  Entity *ptr = NULL;
+
+  // TODO: Way to make this static?
+  Entity entity = Entity__new(
+      STUB,
+      PhysicsBody__new((Rectangle){LEVEL_WIDTH / 2, LEVEL_HEIGHT / 2,
+                                   self->assets[ASSET__STUB].content[0].width,
+                                   self->assets[ASSET__STUB].content[0].height},
+                       0),
+      Animation__from_frames(self->assets[ASSET__STUB]));
+
   switch (type) {
   case WALL:
     break;
@@ -917,11 +925,10 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
                                      animation.frames.content[0].height},
                          20);
 
-    Entity entity = Entity__new(GULL, body, animation);
+    entity = Entity__new(GULL, body, animation);
 
-    Entity *ptr = MorteGame__add_entity(self, entity);
     // Apply gravity which currently only concerns entities _moving_ in the air.
-    ptr->body.velocity.y = 1.0f;
+    entity.body.velocity.y = 1.0f;
   } break;
   case PRIEST: {
     if (self->player != NULL) {
@@ -938,13 +945,11 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
                     animation.frames.content[0].height},
         100);
 
-    Entity entity = Entity__new(PRIEST, body, animation);
+    entity = Entity__new(PRIEST, body, animation);
 
     entity.health = PLAYER_MAX_HEALTH;
     // TODO: Make into an animation for blinking eyes?
     entity.eye_texture = self->assets[ASSET__PRIEST_EYE].content[0];
-
-    ptr = MorteGame__add_entity(self, entity);
   } break;
 
   case GRENADE: {
@@ -961,7 +966,7 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
                     animation.frames.content[0].height},
         50);
 
-    Entity entity = Entity__new(GRENADE, body, animation);
+    entity = Entity__new(GRENADE, body, animation);
 
     // Direct from the side of player character's current orientation.
     float throw_direction = (self->player->animation.is_mirrored) ? -1 : 1;
@@ -970,8 +975,6 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
         self->player->body.velocity,
         (Vector2){self->constants.grenade_launch_velocity.x * throw_direction,
                   self->constants.grenade_launch_velocity.y});
-
-    ptr = MorteGame__add_entity(self, entity);
   } break;
   case HAT:
     break;
@@ -985,19 +988,7 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
     break;
   }
 
-  if (!ptr) {
-    Entity entity = Entity__new(
-        STUB,
-        PhysicsBody__new(
-            (Rectangle){LEVEL_WIDTH / 2, LEVEL_HEIGHT / 2,
-                        self->assets[ASSET__STUB].content[0].width,
-                        self->assets[ASSET__STUB].content[0].height},
-            0),
-        Animation__from_frames(self->assets[ASSET__STUB]));
-    ptr = MorteGame__add_entity(self, entity);
-  }
-
-  return ptr;
+  return MorteGame__add_entity(self, entity);
 }
 
 void MorteGame__spawn_entity_at(MorteGame *self, enum EntityType type,
