@@ -895,19 +895,23 @@ void MorteGame__collisions(MorteGame *self, Time time) {
 Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
   printf("Spawning entity '%s'\n", EntityType__to_string(type));
 
-  // TODO: Way to make this static?
-  Entity entity = Entity__new(
-      STUB,
+  // Prepare stubs.
+  // TODO: Way to make these static?
+  Animation animation = Animation__from_frames(self->assets[ASSET__STUB]);
+  PhysicsBody body =
       PhysicsBody__new((Rectangle){LEVEL_WIDTH / 2, LEVEL_HEIGHT / 2,
                                    self->assets[ASSET__STUB].content[0].width,
                                    self->assets[ASSET__STUB].content[0].height},
-                       0),
-      Animation__from_frames(self->assets[ASSET__STUB]));
+                       0);
+  Entity entity = Entity__new(STUB, body, animation);
 
   switch (type) {
   case WALL:
     break;
   case BLAST_WAVE:
+    animation.length_ms = 300;
+    animation.state = PLAYING_ONCE;
+    animation.end_scale = 3.0;
     break;
 
   case WACKO:
@@ -916,8 +920,8 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
     break;
   case SNAKE:
     break;
-  case GULL: {
-    Animation animation = Animation__from_frames(self->assets[ASSET__GULL]);
+  case GULL:
+    animation = Animation__from_frames(self->assets[ASSET__GULL]);
     animation.length_ms = ANIMATION_LENGTH_MILLIS_GULL;
     animation.state = LOOPING;
     float half = self->view_size.x / 2;
@@ -939,16 +943,16 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
 
     // Apply gravity which currently only concerns entities _moving_ in the air.
     entity.body.velocity.y = 1.0f;
-  } break;
-  case PRIEST: {
+    break;
+  case PRIEST:
     if (self->player != NULL) {
       puts("\033[31mAttempted adding player twice\033[0m");
       exit(1);
     }
 
-    Animation animation = Animation__from_frames(self->assets[ASSET__PRIEST]);
+    animation = Animation__from_frames(self->assets[ASSET__PRIEST]);
 
-    PhysicsBody body = PhysicsBody__new(
+    body = PhysicsBody__new(
         (Rectangle){-LEVEL_WIDTH / 2,
                     LEVEL_HEIGHT - animation.frames.content[0].height,
                     animation.frames.content[0].width,
@@ -960,10 +964,10 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
     entity.health = PLAYER_MAX_HEALTH;
     // TODO: Make into an animation for blinking eyes?
     entity.eye_texture = self->assets[ASSET__PRIEST_EYE].content[0];
-  } break;
+    break;
 
-  case GRENADE: {
-    Animation animation = Animation__from_frames(self->assets[ASSET__GRENADE]);
+  case GRENADE:
+    animation = Animation__from_frames(self->assets[ASSET__GRENADE]);
     animation.length_ms = 200;
     animation.start_scale = 0.5;
     animation.timing = EASE_IN;
@@ -975,10 +979,10 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
                 animation.frames.content[0].width * 2.0f,
         self->player->body.aabb.y + self->player->body.aabb.height / 2.0f -
             animation.frames.content[0].height};
-    PhysicsBody body = PhysicsBody__new(
-        (Rectangle){offset.x, offset.y, animation.frames.content[0].width,
-                    animation.frames.content[0].height},
-        50);
+    body = PhysicsBody__new((Rectangle){offset.x, offset.y,
+                                        animation.frames.content[0].width,
+                                        animation.frames.content[0].height},
+                            50);
 
     entity = Entity__new(GRENADE, body, animation);
 
@@ -989,7 +993,7 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
         self->player->body.velocity,
         (Vector2){self->constants.grenade_launch_velocity.x * throw_direction,
                   self->constants.grenade_launch_velocity.y});
-  } break;
+    break;
   case HAT:
     break;
   case CANNABIS:
@@ -999,6 +1003,9 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
   case MUSHROOM:
     break;
   case WINE:
+    break;
+  case STUB:
+    // Noop.
     break;
   }
 
