@@ -538,6 +538,7 @@ enum EntityCategory {
 // ~(MUSHROOM | WINE)) | (UGGY & ~GULL);
 enum EntityType {
   WALL = 0,
+  BLAST_WAVE,
 
   WACKO,
   HAND,
@@ -551,12 +552,16 @@ enum EntityType {
   SAW,
   MUSHROOM,
   WINE,
+
+  STUB
 };
 
 const char *const EntityType__to_string(enum EntityType self) {
   switch (self) {
   case WALL:
     return "Wall";
+  case BLAST_WAVE:
+    return "Blast Wave";
   case WACKO:
     return "Wacko";
   case HAND:
@@ -722,12 +727,13 @@ const MorteGameConstants DEFAULT_MORTE_GAME_CONSTANTS = {
 
 /* Enum for different visual assets of entities. */
 enum MorteGameAsset {
-  ASSET__STUBB = 0,
-  ASSET__CURSOR,
+  ASSET__CURSOR = 0,
   ASSET__GULL,
   ASSET__PRIEST,
   ASSET__PRIEST_EYE,
   ASSET__GRENADE,
+
+  ASSET__STUB
 };
 
 DECLARE_T_ARRAY(EntityArray, Entity);
@@ -740,7 +746,7 @@ typedef struct {
   Vector2 view_size;
   float gravity;
   UserInput user_input;
-  Frames assets[ASSET__GRENADE + 1];
+  Frames assets[ASSET__STUB + 1];
   Animation cursor_animation;
   Camera2D camera;
   // Convenience handle to the player Entity.
@@ -877,6 +883,130 @@ void MorteGame__collisions(MorteGame *self, Time time) {
   }
 }
 
+Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
+  printf("Spawning entity '%s'\n", EntityType__to_string(type));
+  // TODO: Some default/stub?
+  Entity *ptr = NULL;
+  switch (type) {
+  case WALL:
+    break;
+  case BLAST_WAVE:
+    break;
+
+  case WACKO:
+    break;
+  case HAND:
+    break;
+  case SNAKE:
+    break;
+  case GULL: {
+    Animation animation = Animation__from_frames(self->assets[ASSET__GULL]);
+    animation.state = LOOPING;
+    float half = self->view_size.x / 2;
+    Vector2 gull_spawn = {
+        // Pick random spot around current view center.
+        self->camera.target.x +
+            Clamp(self->view_size.x * (frand() - 0.5f), -half,
+                  half - self->assets[ASSET__GULL].content[0].width),
+        // Spawn above from the sky.
+        self->camera.target.y - self->assets[ASSET__GULL].content[0].height};
+
+    PhysicsBody body =
+        PhysicsBody__new((Rectangle){gull_spawn.x, gull_spawn.y,
+                                     animation.frames.content[0].width,
+                                     animation.frames.content[0].height},
+                         20);
+
+    Entity entity = Entity__new(GULL, body, animation);
+
+    Entity *ptr = MorteGame__add_entity(self, entity);
+    // Apply gravity which currently only concerns entities _moving_ in the air.
+    ptr->body.velocity.y = 1.0f;
+  } break;
+  case PRIEST: {
+    if (self->player != NULL) {
+      puts("\033[31mAttempted adding player twice\033[0m");
+      exit(1);
+    }
+
+    Animation animation = Animation__from_frames(self->assets[ASSET__PRIEST]);
+
+    PhysicsBody body = PhysicsBody__new(
+        (Rectangle){-LEVEL_WIDTH / 2,
+                    LEVEL_HEIGHT - animation.frames.content[0].height,
+                    animation.frames.content[0].width,
+                    animation.frames.content[0].height},
+        100);
+
+    Entity entity = Entity__new(PRIEST, body, animation);
+
+    entity.health = PLAYER_MAX_HEALTH;
+    // TODO: Make into an animation for blinking eyes?
+    entity.eye_texture = self->assets[ASSET__PRIEST_EYE].content[0];
+
+    ptr = MorteGame__add_entity(self, entity);
+  } break;
+
+  case GRENADE: {
+    Animation animation = Animation__from_frames(self->assets[ASSET__GRENADE]);
+
+    Vector2 offset = {
+        self->player->body.aabb.x + self->player->body.aabb.width / 2 +
+            (self->player->animation.is_mirrored ? -1.0f : 0.0f) *
+                animation.frames.content[0].width * 2.0f,
+        self->player->body.aabb.y + self->player->body.aabb.height / 2.0f -
+            animation.frames.content[0].height};
+    PhysicsBody body = PhysicsBody__new(
+        (Rectangle){offset.x, offset.y, animation.frames.content[0].width,
+                    animation.frames.content[0].height},
+        50);
+
+    Entity entity = Entity__new(GRENADE, body, animation);
+
+    // Direct from the side of player character's current orientation.
+    float throw_direction = (self->player->animation.is_mirrored) ? -1 : 1;
+    // Throw.
+    entity.body.velocity = Vector2Add(
+        self->player->body.velocity,
+        (Vector2){self->constants.grenade_launch_velocity.x * throw_direction,
+                  self->constants.grenade_launch_velocity.y});
+
+    ptr = MorteGame__add_entity(self, entity);
+  } break;
+  case HAT:
+    break;
+  case CANNABIS:
+    break;
+  case SAW:
+    break;
+  case MUSHROOM:
+    break;
+  case WINE:
+    break;
+  }
+
+  if (!ptr) {
+    Entity entity = Entity__new(
+        STUB,
+        PhysicsBody__new(
+            (Rectangle){LEVEL_WIDTH / 2, LEVEL_HEIGHT / 2,
+                        self->assets[ASSET__STUB].content[0].width,
+                        self->assets[ASSET__STUB].content[0].height},
+            0),
+        Animation__from_frames(self->assets[ASSET__STUB]));
+    ptr = MorteGame__add_entity(self, entity);
+  }
+
+  return ptr;
+}
+
+void MorteGame__spawn_entity_at(MorteGame *self, enum EntityType type,
+                                Vector2 position) {
+  Entity *entity = MorteGame__spawn_entity(self, type);
+  entity->body.aabb.x = position.x;
+  entity->body.aabb.y = position.y;
+}
+
 void MorteGame__resolve_collision_WALL(MorteGame *self, CollisionEvent event) {}
 
 void MorteGame__resolve_collision_WACKO(MorteGame *self, CollisionEvent event) {
@@ -923,6 +1053,9 @@ void MorteGame__resolve_collision_GRENADE(MorteGame *self,
   Entity *target = &self->entities.data[event.target_handle];
 
   if (target->category == UGGY && target->type != PRIEST) {
+    // Blow the grenade up.
+    MorteGame__spawn_entity_at(
+        self, BLAST_WAVE, (Vector2){actor->body.aabb.x, actor->body.aabb.y});
     actor->state = REMOVED;
   }
 }
@@ -1042,105 +1175,6 @@ void MorteGame__focus_view_on(MorteGame *self, Rectangle object) {
   }
 }
 
-void MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
-  printf("Spawning entity '%s'\n", EntityType__to_string(type));
-  switch (type) {
-  case WALL:
-    break;
-
-  case WACKO:
-    break;
-  case HAND:
-    break;
-  case SNAKE:
-    break;
-  case GULL: {
-    Animation animation = Animation__from_frames(self->assets[ASSET__GULL]);
-    animation.state = LOOPING;
-    float half = self->view_size.x / 2;
-    Vector2 gull_spawn = {
-        // Pick random spot around current view center.
-        self->camera.target.x +
-            Clamp(self->view_size.x * (frand() - 0.5f), -half,
-                  half - self->assets[ASSET__GULL].content[0].width),
-        // Spawn above from the sky.
-        self->camera.target.y - self->assets[ASSET__GULL].content[0].height};
-
-    PhysicsBody body =
-        PhysicsBody__new((Rectangle){gull_spawn.x, gull_spawn.y,
-                                     animation.frames.content[0].width,
-                                     animation.frames.content[0].height},
-                         20);
-
-    Entity entity = Entity__new(GULL, body, animation);
-
-    Entity *gull = MorteGame__add_entity(self, entity);
-    // Apply gravity which currently only concerns entities _moving_ in the air.
-    gull->body.velocity.y = 1.0f;
-  } break;
-  case PRIEST: {
-    if (self->player != NULL) {
-      puts("\033[31mAttempted adding player twice\033[0m");
-      exit(1);
-    }
-
-    Animation animation = Animation__from_frames(self->assets[ASSET__PRIEST]);
-
-    PhysicsBody body = PhysicsBody__new(
-        (Rectangle){-LEVEL_WIDTH / 2,
-                    LEVEL_HEIGHT - animation.frames.content[0].height,
-                    animation.frames.content[0].width,
-                    animation.frames.content[0].height},
-        100);
-
-    Entity entity = Entity__new(PRIEST, body, animation);
-
-    entity.health = PLAYER_MAX_HEALTH;
-    // TODO: Make into an animation for blinking eyes?
-    entity.eye_texture = self->assets[ASSET__PRIEST_EYE].content[0];
-
-    self->player = MorteGame__add_entity(self, entity);
-  } break;
-
-  case GRENADE: {
-    Animation animation = Animation__from_frames(self->assets[ASSET__GRENADE]);
-
-    Vector2 offset = {
-        self->player->body.aabb.x + self->player->body.aabb.width / 2 +
-            (self->player->animation.is_mirrored ? -1.0f : 0.0f) *
-                animation.frames.content[0].width * 2.0f,
-        self->player->body.aabb.y + self->player->body.aabb.height / 2.0f -
-            animation.frames.content[0].height};
-    PhysicsBody body = PhysicsBody__new(
-        (Rectangle){offset.x, offset.y, animation.frames.content[0].width,
-                    animation.frames.content[0].height},
-        50);
-
-    Entity entity = Entity__new(GRENADE, body, animation);
-
-    // Direct from the side of player character's current orientation.
-    float throw_direction = (self->player->animation.is_mirrored) ? -1 : 1;
-    // Throw.
-    entity.body.velocity = Vector2Add(
-        self->player->body.velocity,
-        (Vector2){self->constants.grenade_launch_velocity.x * throw_direction,
-                  self->constants.grenade_launch_velocity.y});
-
-    MorteGame__add_entity(self, entity);
-  } break;
-  case HAT:
-    break;
-  case CANNABIS:
-    break;
-  case SAW:
-    break;
-  case MUSHROOM:
-    break;
-  case WINE:
-    break;
-  }
-}
-
 MorteGame MorteGame__initialize(DEBUG *debug_instance) {
   MorteGame game = {
       .is_paused = false,
@@ -1161,9 +1195,8 @@ MorteGame MorteGame__initialize(DEBUG *debug_instance) {
 
   // ---------------------------------------------------------------------------
   // Load content.
-  game.assets[ASSET__STUBB] =
-      // TODO: Make asset for stubb.
-      Frames__from_path_template("content/uggies/pappi.png", 1, 0);
+  game.assets[ASSET__STUB] =
+      Frames__from_path_template("content/stub.png", 1, 0);
   game.assets[ASSET__GULL] = Frames__from_path_template(
       "content/uggies/gull/lokki%04d.png", ANIMATION_FRAME_COUNT_GULL,
       ANIMATION_LENGTH_MILLIS_GULL);
@@ -1181,7 +1214,7 @@ MorteGame MorteGame__initialize(DEBUG *debug_instance) {
   game.cursor_animation = Animation__from_frames(game.assets[ASSET__CURSOR]);
   game.cursor_animation.state = LOOPING;
 
-  MorteGame__spawn_entity(&game, PRIEST);
+  game.player = MorteGame__spawn_entity(&game, PRIEST);
   // Initial focus to set spawn points relative to priest.
   MorteGame__focus_view_on(&game, game.player->body.aabb);
 
@@ -1648,8 +1681,8 @@ void MorteGame__update(MorteGame *self, Time time) {
     MorteGame__behave_entity(self, i, time);
   }
 
-  int DEBUG_entity_types[WINE];
-  for (size_t i = 0; i < WINE; i++) {
+  int DEBUG_entity_types[STUB];
+  for (size_t i = 0; i < STUB; i++) {
     DEBUG_entity_types[i] = 0;
   }
 
@@ -1688,7 +1721,7 @@ void MorteGame__update(MorteGame *self, Time time) {
   if (self->debug) {
     // Debug the amounts of different live entities.
     int total = 0;
-    for (size_t i = 0; i < WINE; i++) {
+    for (size_t i = 0; i < STUB; i++) {
       int count = DEBUG_entity_types[i];
       DEBUG__draw_labelled_int(self->debug, 3,
                                StrSlice__from(EntityType__to_string(i)), count);
