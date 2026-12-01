@@ -429,8 +429,6 @@ Collision PhysicsBody__colliding(PhysicsBody self, PhysicsBody other) {
 typedef struct {
   Texture2D *content;
   size_t frame_count;
-  // Duration of the whole animation in milliseconds.
-  unsigned length_ms;
 } Frames;
 
 /* Load animation frames from a string template filepath using zero-left-padded
@@ -441,8 +439,8 @@ typedef struct {
  *
  * NOTE: The maximum path length cannot exceed 500 ASCII-characters.
  */
-Frames Frames__from_path_template(const char *path_template, size_t frame_count,
-                                  unsigned length_ms) {
+Frames Frames__from_path_template(const char *path_template,
+                                  size_t frame_count) {
   Texture2D *content = malloc(frame_count * sizeof(Texture2D));
   // Limit path length to 500 characters.
   char filename[501];
@@ -450,7 +448,7 @@ Frames Frames__from_path_template(const char *path_template, size_t frame_count,
     sprintf(filename, path_template, (int)i + 1);
     content[i] = LoadTexture(filename);
   }
-  return (Frames){content, frame_count, length_ms};
+  return (Frames){content, frame_count};
 }
 
 enum AnimationState { STOPPED, PLAYING_ONCE, LOOPING };
@@ -460,8 +458,13 @@ enum AnimationTiming { LINEAR, EASE_IN, EASE_OUT };
 typedef struct {
   bool is_mirrored;
   enum AnimationState state;
+  float current_scale;
+  float start_scale;
+  float end_scale;
   size_t current_frame;
   unsigned elapsed_ms;
+  // Duration of the whole animation in milliseconds.
+  unsigned length_ms;
   enum AnimationTiming timing;
   Color color;
   // The amount of frames is used to tell if the animation should be drawn at
@@ -475,6 +478,9 @@ Animation Animation__from_frames(Frames frames) {
   Animation self;
   self.is_mirrored = false;
   self.state = STOPPED;
+  self.current_scale = 1.0f;
+  self.start_scale = 1.0f;
+  self.end_scale = 1.0f;
   self.frames = frames;
   self.current_frame = 0;
   self.elapsed_ms = 0;
@@ -490,20 +496,23 @@ void Animation__update(Animation *self, Time time) {
   }
 
   self->elapsed_ms += 1000 * time.delta;
-  float t = fmin(1.0f, (float)self->elapsed_ms / (float)self->frames.length_ms);
+  float t = fmin(1.0f, (float)self->elapsed_ms / (float)self->length_ms);
+  float tt = 0;
 
   switch (self->timing) {
   case LINEAR:
-    self->current_frame = t * self->frames.frame_count;
+    tt = t;
     break;
   case EASE_IN:
-    self->current_frame =
-        (1.0f - cosf(t * PI / 2.0f)) * self->frames.frame_count;
+    tt = (1.0f - cosf(t * PI / 2.0f));
     break;
   case EASE_OUT:
-    self->current_frame = sinf(t * PI / 2.0f) * self->frames.frame_count;
+    tt = sinf(t * PI / 2.0f);
     break;
   }
+
+  self->current_frame = tt * self->frames.frame_count;
+  self->current_scale = float__lerp(self->start_scale, self->end_scale, tt);
 
   if (self->current_frame >= self->frames.frame_count) {
     self->current_frame = 0;
@@ -909,6 +918,7 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
     break;
   case GULL: {
     Animation animation = Animation__from_frames(self->assets[ASSET__GULL]);
+    animation.length_ms = ANIMATION_LENGTH_MILLIS_GULL;
     animation.state = LOOPING;
     float half = self->view_size.x / 2;
     Vector2 gull_spawn = {
@@ -954,6 +964,10 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
 
   case GRENADE: {
     Animation animation = Animation__from_frames(self->assets[ASSET__GRENADE]);
+    animation.length_ms = 200;
+    animation.start_scale = 0.5;
+    animation.timing = EASE_IN;
+    animation.state = PLAYING_ONCE;
 
     Vector2 offset = {
         self->player->body.aabb.x + self->player->body.aabb.width / 2 +
@@ -1186,23 +1200,21 @@ MorteGame MorteGame__initialize(DEBUG *debug_instance) {
 
   // ---------------------------------------------------------------------------
   // Load content.
-  game.assets[ASSET__STUB] =
-      Frames__from_path_template("content/stub.png", 1, 0);
+  game.assets[ASSET__STUB] = Frames__from_path_template("content/stub.png", 1);
   game.assets[ASSET__GULL] = Frames__from_path_template(
-      "content/uggies/gull/lokki%04d.png", ANIMATION_FRAME_COUNT_GULL,
-      ANIMATION_LENGTH_MILLIS_GULL);
+      "content/uggies/gull/lokki%04d.png", ANIMATION_FRAME_COUNT_GULL);
   game.assets[ASSET__CURSOR] = Frames__from_path_template(
-      "content/kursori/kursori00%02d.png", ANIMATION_FRAME_COUNT_CURSOR,
-      ANIMATION_LENGTH_MILLIS_CURSOR);
+      "content/kursori/kursori00%02d.png", ANIMATION_FRAME_COUNT_CURSOR);
   game.assets[ASSET__PRIEST] =
-      Frames__from_path_template("content/uggies/pappi.png", 1, 0);
+      Frames__from_path_template("content/uggies/pappi.png", 1);
   game.assets[ASSET__PRIEST_EYE] =
-      Frames__from_path_template("content/silma.png", 1, 0);
+      Frames__from_path_template("content/silma.png", 1);
   game.assets[ASSET__GRENADE] =
-      Frames__from_path_template("content/loot/grenade.png", 1, 0);
+      Frames__from_path_template("content/loot/grenade.png", 1);
 
   // Initialize entities.
   game.cursor_animation = Animation__from_frames(game.assets[ASSET__CURSOR]);
+  game.cursor_animation.length_ms = ANIMATION_LENGTH_MILLIS_CURSOR;
   game.cursor_animation.state = LOOPING;
 
   game.player = MorteGame__spawn_entity(&game, PRIEST);
@@ -1440,13 +1452,17 @@ void MorteGame__draw_entity(MorteGame *self, Entity entity) {
     Texture2D frame =
         entity.animation.frames.content[entity.animation.current_frame];
     float frame_direction = entity.animation.is_mirrored ? 1 : -1;
-    Vector2 relative_center = Rectangle__relative_center(entity.body.aabb);
+    Rectangle draw_rectangle =
+        (Rectangle){entity.body.aabb.x, entity.body.aabb.y,
+                    frame.width * entity.animation.current_scale,
+                    frame.height * entity.animation.current_scale};
+    Vector2 relative_center = Rectangle__relative_center(draw_rectangle);
+    draw_rectangle.x += relative_center.x;
+    draw_rectangle.y += relative_center.y;
     DrawTexturePro(
         frame, (Rectangle){0, 0, frame.width * frame_direction, frame.height},
-        (Rectangle){entity.body.aabb.x + relative_center.x,
-                    entity.body.aabb.y + relative_center.y, frame.width,
-                    frame.height},
-        relative_center, entity.rotation, entity.animation.color);
+        draw_rectangle, relative_center, entity.rotation,
+        entity.animation.color);
   }
 
   switch (entity.type) {
