@@ -346,6 +346,10 @@ bool float__is_positive(float a) { return !float__eq(a, 0.0f) && -E < a; }
 
 float float__lerp(float a, float b, float t) { return (1.0f - t) * a + t * b; }
 
+float float__ease_in(float t) { return 1.0f - cosf(t * PI / 2.0f); }
+
+float float__ease_out(float t) { return sinf(t * PI / 2.0f); }
+
 bool Vector2__eq(Vector2 a, Vector2 b) {
   return float__eq(a.x, b.x) && float__eq(a.y, b.y);
 }
@@ -458,9 +462,6 @@ enum AnimationTiming { LINEAR, EASE_IN, EASE_OUT };
 typedef struct {
   bool is_mirrored;
   enum AnimationState state;
-  float current_scale;
-  float start_scale;
-  float end_scale;
   size_t current_frame;
   unsigned elapsed_ms;
   // Duration of the whole animation in milliseconds.
@@ -478,9 +479,6 @@ Animation Animation__from_frames(Frames frames) {
   Animation self;
   self.is_mirrored = false;
   self.state = STOPPED;
-  self.current_scale = 1.0f;
-  self.start_scale = 1.0f;
-  self.end_scale = 1.0f;
   self.frames = frames;
   self.current_frame = 0;
   self.elapsed_ms = 0;
@@ -504,15 +502,14 @@ void Animation__update(Animation *self, Time time) {
     tt = t;
     break;
   case EASE_IN:
-    tt = (1.0f - cosf(t * PI / 2.0f));
+    tt = float__ease_in(t);
     break;
   case EASE_OUT:
-    tt = sinf(t * PI / 2.0f);
+    tt = float__ease_out(t);
     break;
   }
 
   self->current_frame = tt * self->frames.frame_count;
-  self->current_scale = float__lerp(self->start_scale, self->end_scale, tt);
 
   if (self->current_frame >= self->frames.frame_count) {
     self->current_frame = 0;
@@ -626,6 +623,7 @@ typedef struct Entity {
   enum EntityState state;
   PhysicsBody body;
   Animation animation;
+  double spawn_time;
   // For UGGY category.
   int health;
   // For UGGY category.
@@ -654,6 +652,7 @@ Entity Entity__new(enum EntityType type, PhysicsBody body,
   self.state = ACTIVE;
   self.body = body;
   self.animation = animation;
+  self.spawn_time = 0.0;
   self.health = 0;
   self.hurt_time = 0.0;
   self.drag_target_handle = 0;
@@ -892,7 +891,8 @@ void MorteGame__collisions(MorteGame *self, Time time) {
   }
 }
 
-Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
+Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type,
+                                Time time) {
   printf("Spawning entity '%s'\n", EntityType__to_string(type));
 
   // Prepare stubs.
@@ -903,15 +903,13 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
                                    self->assets[ASSET__STUB].content[0].width,
                                    self->assets[ASSET__STUB].content[0].height},
                        0);
-  Entity entity = Entity__new(STUB, body, animation);
+
+  Entity entity = Entity__new(type, body, animation);
 
   switch (type) {
   case WALL:
     break;
   case BLAST_WAVE:
-    animation.length_ms = 300;
-    animation.state = PLAYING_ONCE;
-    animation.end_scale = 3.0;
     break;
 
   case WACKO:
@@ -924,6 +922,7 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
     animation = Animation__from_frames(self->assets[ASSET__GULL]);
     animation.length_ms = ANIMATION_LENGTH_MILLIS_GULL;
     animation.state = LOOPING;
+
     float half = self->view_size.x / 2;
     Vector2 gull_spawn = {
         // Pick random spot around current view center.
@@ -933,16 +932,15 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
         // Spawn above from the sky.
         self->camera.target.y - self->assets[ASSET__GULL].content[0].height};
 
-    PhysicsBody body =
-        PhysicsBody__new((Rectangle){gull_spawn.x, gull_spawn.y,
-                                     animation.frames.content[0].width,
-                                     animation.frames.content[0].height},
-                         20);
-
-    entity = Entity__new(GULL, body, animation);
+    body = PhysicsBody__new((Rectangle){gull_spawn.x, gull_spawn.y,
+                                        animation.frames.content[0].width,
+                                        animation.frames.content[0].height},
+                            20);
 
     // Apply gravity which currently only concerns entities _moving_ in the air.
-    entity.body.velocity.y = 1.0f;
+    body.velocity.y = 1.0f;
+
+    entity = Entity__new(GULL, body, animation);
     break;
   case PRIEST:
     if (self->player != NULL) {
@@ -969,7 +967,6 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
   case GRENADE:
     animation = Animation__from_frames(self->assets[ASSET__GRENADE]);
     animation.length_ms = 200;
-    animation.start_scale = 0.5;
     animation.timing = EASE_IN;
     animation.state = PLAYING_ONCE;
 
@@ -984,15 +981,15 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
                                         animation.frames.content[0].height},
                             50);
 
-    entity = Entity__new(GRENADE, body, animation);
-
     // Direct from the side of player character's current orientation.
     float throw_direction = (self->player->animation.is_mirrored) ? -1 : 1;
     // Throw.
-    entity.body.velocity = Vector2Add(
+    body.velocity = Vector2Add(
         self->player->body.velocity,
         (Vector2){self->constants.grenade_launch_velocity.x * throw_direction,
                   self->constants.grenade_launch_velocity.y});
+
+    entity = Entity__new(GRENADE, body, animation);
     break;
   case HAT:
     break;
@@ -1009,12 +1006,14 @@ Entity *MorteGame__spawn_entity(MorteGame *self, enum EntityType type) {
     break;
   }
 
+  entity.spawn_time = time.elapsed;
+
   return MorteGame__add_entity(self, entity);
 }
 
 void MorteGame__spawn_entity_at(MorteGame *self, enum EntityType type,
-                                Vector2 position) {
-  Entity *entity = MorteGame__spawn_entity(self, type);
+                                Time time, Vector2 position) {
+  Entity *entity = MorteGame__spawn_entity(self, type, time);
   entity->body.aabb.x = position.x;
   entity->body.aabb.y = position.y;
 }
@@ -1059,15 +1058,16 @@ void MorteGame__resolve_collision_GULL(MorteGame *self, CollisionEvent event) {
 void MorteGame__resolve_collision_PRIEST(MorteGame *self,
                                          CollisionEvent event) {}
 
-void MorteGame__resolve_collision_GRENADE(MorteGame *self,
-                                          CollisionEvent event) {
+void MorteGame__resolve_collision_GRENADE(MorteGame *self, CollisionEvent event,
+                                          Time time) {
   Entity *actor = &self->entities.data[event.actor_handle];
   Entity *target = &self->entities.data[event.target_handle];
 
   if (target->category == UGGY && target->type != PRIEST) {
     // Blow the grenade up.
     MorteGame__spawn_entity_at(
-        self, BLAST_WAVE, (Vector2){actor->body.aabb.x, actor->body.aabb.y});
+        self, BLAST_WAVE, time,
+        (Vector2){actor->body.aabb.x, actor->body.aabb.y});
     actor->state = REMOVED;
   }
 }
@@ -1085,7 +1085,8 @@ void MorteGame__resolve_collision_MUSHROOM(MorteGame *self,
 void MorteGame__resolve_collision_WINE(MorteGame *self, CollisionEvent event) {}
 
 /* Select the matching method to handle collision for the event.actor. */
-void MorteGame__resolve_collision(MorteGame *self, CollisionEvent event) {
+void MorteGame__resolve_collision(MorteGame *self, CollisionEvent event,
+                                  Time time) {
   if (event.type == NOT_COLLIDING) {
     return;
   }
@@ -1143,7 +1144,7 @@ void MorteGame__resolve_collision(MorteGame *self, CollisionEvent event) {
     /////////////////////////////////////////////////////////////////////////////
     // LOOT
   case GRENADE:
-    MorteGame__resolve_collision_GRENADE(self, event);
+    MorteGame__resolve_collision_GRENADE(self, event, time);
     break;
   case HAT:
     MorteGame__resolve_collision_HAT(self, event);
@@ -1187,7 +1188,7 @@ void MorteGame__focus_view_on(MorteGame *self, Rectangle object) {
   }
 }
 
-MorteGame MorteGame__initialize(DEBUG *debug_instance) {
+MorteGame MorteGame__initialize(DEBUG *debug_instance, Time time) {
   MorteGame game = {
       .is_paused = false,
       .is_game_over = false,
@@ -1224,12 +1225,12 @@ MorteGame MorteGame__initialize(DEBUG *debug_instance) {
   game.cursor_animation.length_ms = ANIMATION_LENGTH_MILLIS_CURSOR;
   game.cursor_animation.state = LOOPING;
 
-  game.player = MorteGame__spawn_entity(&game, PRIEST);
+  game.player = MorteGame__spawn_entity(&game, PRIEST, time);
   // Initial focus to set spawn points relative to priest.
   MorteGame__focus_view_on(&game, game.player->body.aabb);
 
   if (game.debug) {
-    MorteGame__spawn_entity(&game, GULL);
+    MorteGame__spawn_entity(&game, GULL, time);
   }
 
   game.ui = (UI){.border = LoadTexture("content/border.png"),
@@ -1285,13 +1286,13 @@ MorteGame MorteGame__initialize(DEBUG *debug_instance) {
 }
 
 /* (What a mess this function's idea is...) */
-MorteGame MorteGame__reset(MorteGame *self, DEBUG *debug_instance) {
+MorteGame MorteGame__reset(MorteGame *self, DEBUG *debug_instance, Time time) {
   if (self != NULL) {
     MorteGame__free(self);
-    *self = MorteGame__initialize(debug_instance);
+    *self = MorteGame__initialize(debug_instance, time);
     return *self;
   } else {
-    MorteGame game = MorteGame__initialize(debug_instance);
+    MorteGame game = MorteGame__initialize(debug_instance, time);
     return game;
   }
 }
@@ -1300,6 +1301,31 @@ void MorteGame__behave_entity(MorteGame *self, size_t entity_idx, Time time) {
   Entity *entity = &self->entities.data[entity_idx];
   switch (entity->type) {
   case WALL:
+    break;
+  case BLAST_WAVE:
+    // Keep expanding until certain size.
+    float t = (time.elapsed - entity->spawn_time) / 0.3;
+    if (t < 1.0) {
+      float tt = float__ease_out(t);
+      Vector2 base_size = {
+          entity->animation.frames.content[entity->animation.current_frame]
+              .width,
+          entity->animation.frames.content[entity->animation.current_frame]
+              .height};
+      float d = 1.0 + tt;
+
+      Vector2 scaled = Vector2Scale(base_size, d);
+      Vector2 diff = {scaled.x - entity->body.aabb.width,
+                      scaled.y - entity->body.aabb.height};
+      entity->body.aabb.width = scaled.x;
+      entity->body.aabb.height = scaled.y;
+      entity->body.aabb.x -= diff.x / 2;
+      entity->body.aabb.y -= diff.y / 2;
+
+      entity->animation.color.a = (1.0f - tt) * 255;
+    } else {
+      entity->state = REMOVED;
+    }
     break;
   case WACKO:
     break;
@@ -1392,7 +1418,7 @@ void MorteGame__behave_entity(MorteGame *self, size_t entity_idx, Time time) {
       break;
     case ACTIVE:
       if (self->user_input.throw_grenade) {
-        MorteGame__spawn_entity(self, GRENADE);
+        MorteGame__spawn_entity(self, GRENADE, time);
       }
     }
 
@@ -1459,16 +1485,14 @@ void MorteGame__draw_entity(MorteGame *self, Entity entity) {
     Texture2D frame =
         entity.animation.frames.content[entity.animation.current_frame];
     float frame_direction = entity.animation.is_mirrored ? 1 : -1;
-    Rectangle draw_rectangle =
-        (Rectangle){entity.body.aabb.x, entity.body.aabb.y,
-                    frame.width * entity.animation.current_scale,
-                    frame.height * entity.animation.current_scale};
-    Vector2 relative_center = Rectangle__relative_center(draw_rectangle);
-    draw_rectangle.x += relative_center.x;
-    draw_rectangle.y += relative_center.y;
+    Vector2 relative_center = Rectangle__relative_center(entity.body.aabb);
+    Rectangle relative_pos_body =
+        (Rectangle){entity.body.aabb.x + relative_center.x,
+                    entity.body.aabb.y + relative_center.y,
+                    entity.body.aabb.width, entity.body.aabb.height};
     DrawTexturePro(
         frame, (Rectangle){0, 0, frame.width * frame_direction, frame.height},
-        draw_rectangle, relative_center, entity.rotation,
+        relative_pos_body, relative_center, entity.rotation,
         entity.animation.color);
   }
 
@@ -1628,7 +1652,8 @@ enum GameStatus {
  * and false if not.
  */
 enum GameStatus MorteGame__process_meta_input(MorteGame *self,
-                                              DEBUG *debug_instance) {
+                                              DEBUG *debug_instance,
+                                              Time time) {
   if (self->debug) {
     self->debug->pause_game_after_this_frame = false;
     self->constants.player_walk_speed = 500.0;
@@ -1638,7 +1663,7 @@ enum GameStatus MorteGame__process_meta_input(MorteGame *self,
     // Enemy spawn control.
     for (size_t i = WACKO + 1; i <= GULL; i++) {
       if (IsKeyPressed(KEY_ZERO + i - WACKO)) {
-        MorteGame__spawn_entity(self, i);
+        MorteGame__spawn_entity(self, i, time);
       }
     }
 
@@ -1751,7 +1776,7 @@ void MorteGame__update(MorteGame *self, Time time) {
   MorteGame__collisions(self, time);
 
   for (size_t i = 0; i < self->collisions.length; i++) {
-    MorteGame__resolve_collision(self, self->collisions.data[i]);
+    MorteGame__resolve_collision(self, self->collisions.data[i], time);
   }
 
   MorteGame__focus_view_on(self, self->player->body.aabb);
@@ -1807,12 +1832,13 @@ int main(void) {
       .ui_column_rows = {0},
   };
 
-  MorteGame game = MorteGame__reset(NULL, &debug_instance);
+  Time time = {.delta = GetFrameTime(), .elapsed = GetTime()};
+  MorteGame game = MorteGame__reset(NULL, &debug_instance, time);
 
   while (!WindowShouldClose()) {
-    Time time = {.delta = GetFrameTime(), .elapsed = GetTime()};
+    time = (Time){.delta = GetFrameTime(), .elapsed = GetTime()};
 
-    switch (MorteGame__process_meta_input(&game, &debug_instance)) {
+    switch (MorteGame__process_meta_input(&game, &debug_instance, time)) {
     case GAME_DO_DEBUG:
       if (game.debug) {
         game.debug = NULL;
@@ -1842,7 +1868,7 @@ int main(void) {
 
     case GAME_DO_RESET:
       // Start the game loop from the beginning.
-      MorteGame__reset(&game, &debug_instance);
+      MorteGame__reset(&game, &debug_instance, time);
       // FIXME? For some reason the (keyboard) input presses stays "on" if a
       // drawing cycle is not completed.
       // Draw nothing so as not to flash the uninitialized scene in between.
