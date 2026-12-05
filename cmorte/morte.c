@@ -625,7 +625,13 @@ typedef struct Entity {
   Animation animation;
   double spawn_time;
   // For UGGY category.
+  /////////////
+  // Amount of health.
   int health;
+  // Amount of dealing damage.
+  int damage;
+  // Amount of damage received during update.
+  int hurt;
   // For UGGY category.
   double hurt_time;
   // For PRIEST type.
@@ -654,6 +660,8 @@ Entity Entity__new(enum EntityType type, PhysicsBody body,
   self.animation = animation;
   self.spawn_time = 0.0;
   self.health = 0;
+  self.damage = 0;
+  self.hurt = 0;
   self.hurt_time = 0.0;
   self.drag_target_handle = 0;
   self.rotation = 0.0f;
@@ -1020,6 +1028,16 @@ void MorteGame__spawn_entity_at(MorteGame *self, enum EntityType type,
 
 void MorteGame__resolve_collision_WALL(MorteGame *self, CollisionEvent event) {}
 
+void MorteGame__resolve_collision_BLAST_WAVE(MorteGame *self,
+                                             CollisionEvent event) {
+  Entity *actor = &self->entities.data[event.actor_handle];
+  Entity *target = &self->entities.data[event.target_handle];
+
+  if (target->category == UGGY) {
+    target->hurt = actor->damage;
+  }
+}
+
 void MorteGame__resolve_collision_WACKO(MorteGame *self, CollisionEvent event) {
 }
 
@@ -1123,6 +1141,9 @@ void MorteGame__resolve_collision(MorteGame *self, CollisionEvent event,
     // PROPS
   case WALL:
     MorteGame__resolve_collision_WALL(self, event);
+    break;
+  case BLAST_WAVE:
+    MorteGame__resolve_collision_BLAST_WAVE(self, event);
     break;
     /////////////////////////////////////////////////////////////////////////////
     // UGGIES
@@ -1402,19 +1423,9 @@ void MorteGame__behave_entity(MorteGame *self, size_t entity_idx, Time time) {
       entity->body.impulse.x = horizontal.x * 2.0f;
     }
 
-    if (time.elapsed < entity->hurt_time + ENTITY_INVINCIBILITY_TIME_SECONDS) {
-      double hurt_t = (time.elapsed - entity->hurt_time) /
-                      ENTITY_INVINCIBILITY_TIME_SECONDS;
-      entity->animation.color = ColorLerp(RED, WHITE, hurt_t);
-    }
-
     switch (entity->state) {
     case DRAGGED:
-      if (entity->hurt_time + ENTITY_INVINCIBILITY_TIME_SECONDS <
-          time.elapsed) {
-        entity->health -= GULL_ATTACK_DAMAGE;
-        entity->hurt_time = time.elapsed;
-      }
+      entity->hurt -= GULL_ATTACK_DAMAGE;
       break;
     case ACTIVE:
       if (self->user_input.throw_grenade) {
@@ -1441,6 +1452,20 @@ void MorteGame__behave_entity(MorteGame *self, size_t entity_idx, Time time) {
   if (entity->category != PROP && !float__eq(entity->body.velocity.y, 0)) {
     // Only apply gravity on objects moving in the air.
     entity->body.impulse.y += self->gravity * entity->body.mass;
+  }
+
+  // Consider damage.
+  if (entity->hurt != 0 &&
+      entity->hurt_time + ENTITY_INVINCIBILITY_TIME_SECONDS < time.elapsed) {
+    entity->health -= GULL_ATTACK_DAMAGE;
+    entity->hurt_time = time.elapsed;
+    entity->hurt = 0;
+  }
+  if (time.elapsed < entity->hurt_time + ENTITY_INVINCIBILITY_TIME_SECONDS) {
+
+    double hurt_t =
+        (time.elapsed - entity->hurt_time) / ENTITY_INVINCIBILITY_TIME_SECONDS;
+    entity->animation.color = ColorLerp(RED, WHITE, hurt_t);
   }
 }
 
